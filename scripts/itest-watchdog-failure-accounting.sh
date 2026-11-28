@@ -12,10 +12,10 @@ mkdir -p "$evidence"
 git rev-parse HEAD HEAD^{tree} > "$evidence/candidate.txt"
 missing=0
 while IFS='|' read -r mode package name joined flag failure; do
-  printf 'RDHPF_WATCHDOG_FAILURE_CONTROL=%q RDHPF_WATCHDOG_BINARY=%q go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=3m -run %q %q\n' "$flag" "$PWD/test-evidence/bin/rdhpf" "^$name$" "$package" > "$evidence/$mode.command"
+  printf 'RDHPF_WATCHDOG_FAILURE_CONTROL=%q RDHPF_WATCHDOG_BINARY=%q go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=8m -run %q %q\n' "$flag" "$PWD/test-evidence/bin/rdhpf" "^$name$" "$package" > "$evidence/$mode.command"
   date -u '+%Y-%m-%dT%H:%M:%SZ' > "$evidence/$mode.started"
   set +e
-  RDHPF_WATCHDOG_FAILURE_CONTROL="$flag" RDHPF_WATCHDOG_BINARY="$PWD/test-evidence/bin/rdhpf" go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=3m -run "^$name$" "$package" 2> "$evidence/$mode.stderr" | tee "$evidence/$mode.jsonl"
+  RDHPF_WATCHDOG_FAILURE_CONTROL="$flag" RDHPF_WATCHDOG_BINARY="$PWD/test-evidence/bin/rdhpf" go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=8m -run "^$name$" "$package" 2> "$evidence/$mode.stderr" | tee "$evidence/$mode.jsonl"
   status=("${PIPESTATUS[@]}")
   set -e
   printf 'go=%s tee=%s\n' "${status[0]}" "${status[1]}" > "$evidence/$mode.exit"

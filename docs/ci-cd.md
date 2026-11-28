@@ -183,8 +183,8 @@ Source controls disable admission or the final-writer join, or lengthen the priv
 mux pathname; only named behavioral assertion failures followed by exact-source
 restoration and green count. These diagnostic binaries/results are distinct from
 the unchanged candidate. Inherited scenarios and stability deadlines are unchanged;
-the five-minute isolation and eight-minute control phases share the accepted
-60-minute job ceiling with watchdog, finite-stream and inherited proof. Both
+the five-minute isolation and eight-minute control phases share the 100-minute
+job ceiling with watchdog, finite-stream and inherited proof. Both
 isolation phases run after the mandatory cold-miss proof and image warm-up.
 
 Native Linux/macOS tests bind both the actual generated private socket address and
@@ -578,7 +578,8 @@ The owned hosted workflow adds seven exact leaf PASS requirements in
 - `TestWatchdogOwnedCLISilentStream`: run the built shipped CLI, hold every
   owned stream's output, and require three logged restarts, the processing-based
   fatal diagnostic and exit 1 after ordinary cleanup, without user cancellation
-  as the oracle.
+  as the oracle. It runs the production 10-minute windows, so it takes about 40
+  minutes.
 - `TestWatchdogOwnedBlockedWork/Probe` and `/Inspect`: separately hold concrete
   owned real-SSH output/completion boundaries and record fatal/cancel/Wait times.
   The inspect case requires cancellation before its unchanged five-second budget;
@@ -607,8 +608,10 @@ records. Native unselected hosted tests self-skip and do not supply this proof.
 The former 35-second log-only
 `TestEventWatchdog_PingRunsAndDoesNotKillManagerWhenHealthy` and
 `TestEventWatchdog_ExecutesPingLocally` scenarios are replaced by the warm and
-CLI cases above. Production 10/30/60 timings are unchanged; watchdog, finite-stream,
-isolation and inherited phases share the accepted 60-minute job ceiling. All 89
+CLI cases above. The Manager-level owned cases inject 30/60-second windows to
+prove the mechanism against a real SSH and Engine; unit tests pin the production
+10-second checks and 5/10-minute windows, and the CLI case runs them. Watchdog,
+finite-stream, isolation and inherited phases share the 100-minute job ceiling. All 89
 trust names, 14 trust controls, four discovery cases/seven controls, S08 identity
 control, both two-loss HTTP/monitor scenarios and both full three-minute Make
 stability cases plus cleanup remain required. A workflow's green summary alone

@@ -25,9 +25,10 @@ jobs:
     defaults:
       run:
         shell: mise exec -- bash --noprofile --norc -eo pipefail {0}
-    # Share the accepted 60m ceiling across watchdog, stream and isolation proof.
-    # All leaf deadlines, production 10/30/60 and full Make stability are unchanged.
-    timeout-minutes: 60
+    # 60m for watchdog, stream and isolation proof, plus 40m for the delivered
+    # CLI's four production 10-minute silence windows. Production 10s checks and
+    # 5/10-minute windows and full Make stability are unchanged.
+    timeout-minutes: 100
     env:
       GOTOOLCHAIN: local
       MISE_AUTO_INSTALL: "0"
@@ -184,13 +185,13 @@ jobs:
           test "${status[0]}" -eq 0 && test "${status[1]}" -eq 0
 
       - name: Owned watchdog delivered CLI silence
-        timeout-minutes: 9
+        timeout-minutes: 50
         env:
           SSH_TEST_HOST: ssh://testuser@localhost:2222
         run: |
           export RDHPF_WATCHDOG_BINARY="$PWD/test-evidence/bin/rdhpf"
           set +e
-          go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=8m -coverpkg=./cmd/...,./internal/... -covermode=atomic -coverprofile=test-evidence/watchdog-cli.coverage -run '^Test(WatchdogOwnedCLISilentStream|ForwardingOwnedCLIConflict)$' ./cmd/rdhpf 2> test-evidence/watchdog-cli.stderr | tee test-evidence/watchdog-cli.jsonl
+          go test -tags=rdhpf_integration -json -count=1 -p 1 -timeout=48m -coverpkg=./cmd/...,./internal/... -covermode=atomic -coverprofile=test-evidence/watchdog-cli.coverage -run '^Test(WatchdogOwnedCLISilentStream|ForwardingOwnedCLIConflict)$' ./cmd/rdhpf 2> test-evidence/watchdog-cli.stderr | tee test-evidence/watchdog-cli.jsonl
           status=("${PIPESTATUS[@]}")
           printf 'go=%s tee=%s\n' "${status[0]}" "${status[1]}" > test-evidence/watchdog-cli.exit
           test "${status[0]}" -eq 0 && test "${status[1]}" -eq 0

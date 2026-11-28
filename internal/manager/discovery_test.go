@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,6 +58,23 @@ func TestDiscoveryObservationList(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The inventory audit runs every 10 seconds and events repeat all day. At INFO
+// they flooded the log, so routine work logs at DEBUG.
+func TestRoutineWorkLogsBelowInfo(t *testing.T) {
+	m, _, _ := recoveryManager(t)
+	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "ssh"), []byte("#!/bin/sh\nprintf '0123456789abcdef\\n'\n"), 0700))
+	var loud []string
+	watchRunLogs(m, func(record slog.Record) {
+		if record.Level >= slog.LevelInfo {
+			loud = append(loud, record.Message)
+		}
+	})
+	_, err := m.listRunning(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, m.handleStopEvent(context.Background(), docker.Event{Type: "die", ContainerID: identityContainerID}, 0))
+	require.Empty(t, loud)
 }
 
 // Existing command/identity tests exercise the worker's production pass/merge,

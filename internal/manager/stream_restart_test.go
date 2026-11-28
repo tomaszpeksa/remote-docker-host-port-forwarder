@@ -93,7 +93,7 @@ func TestManagerStreamRestartCancellation(t *testing.T) {
 			r.m.state.MarkActive(discoveryA, 18881)
 			if fatal {
 				exhaustWatchdogRestarts(r.m.watchdog)
-				r.clock.Advance(time.Minute)
+				r.clock.Advance(10 * time.Minute)
 				r.tick(t)
 			} else {
 				r.cancel()

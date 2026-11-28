@@ -121,7 +121,7 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	// silent and the fourth stall escalates.
 	select {
 	case <-done:
-	case <-time.After(300 * time.Second):
+	case <-time.After(45 * time.Minute):
 		t.Fatal("WATCHDOG_CLI_MUST_EXIT_ON_SILENCE; user cancellation is only failure cleanup")
 	}
 	var exit *exec.ExitError
@@ -138,9 +138,9 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	}
 	selected, last := extract("selected_at"), extract("last_successful_event")
 	require.True(t, last.Before(gateAt))
-	// Four silence windows of 60 s, each observed by a 10 s check.
-	require.GreaterOrEqual(t, selected.Sub(last), 240*time.Second)
-	require.Less(t, selected.Sub(last), 285*time.Second)
+	// Four production silence windows of 10 min, each observed by a 10 s check.
+	require.GreaterOrEqual(t, selected.Sub(last), 40*time.Minute)
+	require.Less(t, selected.Sub(last), 40*time.Minute+45*time.Second)
 	canceled := 0
 	var lastCancel time.Time
 	for _, a := range f.Snapshot() {

@@ -17,7 +17,7 @@ import (
 // one watchdog check, and returns the replacement stream Run opens.
 func (r *watchdogRun) stallStream(t *testing.T, current context.Context) context.Context {
 	t.Helper()
-	r.clock.Advance(60 * time.Second)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, current.Done(), "WATCHDOG_MUST_RESTART_SILENT_STREAM") {
 		t.FailNow()

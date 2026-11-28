@@ -115,8 +115,8 @@ remote removal. The application does not sweep health-check labels.
 Monitoring arms once when Manager starts monitoring in `Run`, not at construction
 or during earlier CLI SSH startup. Every ten seconds it checks the time since the
 last **successfully handled start/die/stop event** or its own last stream restart:
-below 30 seconds no probe is needed; from 30 to below 60 seconds it may start one
-probe; at 60 seconds or more it restarts the Docker event stream. A restart keeps
+below 5 minutes no probe is needed; from 5 to below 10 minutes it may start one
+probe; at 10 minutes or more it restarts the Docker event stream. A restart keeps
 the SSH connection and every forward, and the inventory pass that follows adds
 or removes forwards for containers that changed during the silence. If three
 consecutive restarts bring no successfully handled event, the next stall initiates
@@ -125,7 +125,7 @@ not reset this clock. Incoming starts whose inspections fail do not count as
 health; successful probes, inventories and SSH checks do not count either.
 
 One asynchronous probe is owned until completion, with a fixed deadline at its
-launch-time health horizon (window start plus 60 seconds), shortened by
+launch-time health horizon (window start plus 10 minutes), shortened by
 parent cancellation/deadlines. Later events do not extend that attempt. Probe
 failure alone is not fatal, and blocked execution or completion cannot delay the
 watchdog's restart or cancellation decision. Missing processing through every

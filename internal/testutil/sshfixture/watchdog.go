@@ -528,6 +528,7 @@ func (w *WatchdogFixture) FailAfterCompletedPing() {
 func (w *WatchdogFixture) ObserveCompletedPingForFailure() {
 	w.T.Helper()
 	var attempt WatchdogAttempt
+	// The delivered CLI first probes after its production 5-minute idle window.
 	require.Eventually(w.T, func() bool {
 		for _, a := range w.Snapshot() {
 			if a.Operation == "ping" && a.RealChildStarted && !a.DispatchSuppressed && !a.JoinedAt.IsZero() && !a.CompletedAt.IsZero() {
@@ -536,7 +537,6 @@ func (w *WatchdogFixture) ObserveCompletedPingForFailure() {
 			}
 		}
 		return false
-	// The delivered CLI first probes after its production 5-minute idle window.
 	}, 6*time.Minute, 10*time.Millisecond, "failure control requires completed actual SSH probe")
 	raw := w.Docker("events", "--since", attempt.StartedAt.Add(-time.Second).Format(time.RFC3339Nano), "--until", time.Now().Format(time.RFC3339Nano), "--filter", "container="+attempt.Name, "--format", `{{.Action}} {{.Actor.ID}} {{index .Actor.Attributes "name"}} {{index .Actor.Attributes "rdhpf.health-check"}}`)
 	id := ""

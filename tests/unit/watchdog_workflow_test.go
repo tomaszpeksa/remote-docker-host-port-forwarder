@@ -101,7 +101,7 @@ func TestWatchdogWorkflowColdPrecedesWarmup(t *testing.T) {
 	}
 	require.NoError(t, yaml.Unmarshal(source, &workflow))
 	job := workflow.Jobs["integration-test"]
-	require.Equal(t, 100, job.Timeout, "35m retained + 25m additive phase envelopes + 40m production CLI silence")
+	require.Equal(t, 60, job.Timeout, "35m retained + 25m additive phase envelopes")
 	positions := map[string]int{}
 	for i, step := range job.Steps {
 		positions[step.Name] = i

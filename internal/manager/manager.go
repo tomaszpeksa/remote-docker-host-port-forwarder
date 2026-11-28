@@ -101,7 +101,15 @@ type eventWatchdog struct {
 	stopping        *atomic.Bool
 }
 
-func newEventWatchdog(now func() time.Time, ping dockerPingRunner) *eventWatchdog {
+// newEventWatchdog uses the production windows unless idle is nonzero; the
+// stall window is always twice the idle window.
+func newEventWatchdog(now func() time.Time, ping dockerPingRunner, idle time.Duration) *eventWatchdog {
+	if idle == 0 {
+		// The 10s inventory audit already catches containers a stalled stream
+		// misses. The watchdog only has to restart a dead stream, so it waits
+		// long enough to start few ping containers on an idle host.
+		idle = 5 * time.Minute
+	}
 	return &eventWatchdog{
 		now:        now,
 		dockerPing: ping,
@@ -109,11 +117,8 @@ func newEventWatchdog(now func() time.Time, ping dockerPingRunner) *eventWatchdo
 			ticker := time.NewTicker(10 * time.Second)
 			return ticker.C, ticker.Stop
 		},
-		// The 10s inventory audit already catches containers a stalled stream
-		// misses. The watchdog only has to restart a dead stream, so it waits
-		// long enough to start few ping containers on an idle host.
-		idleThreshold: 5 * time.Minute,
-		stallAfter:    10 * time.Minute,
+		idleThreshold: idle,
+		stallAfter:    2 * idle,
 	}
 }
 
@@ -362,7 +367,7 @@ func NewManager(
 		sshMaster:   sshMaster,
 		state:       state,
 		logger:      logger,
-		watchdog:    newEventWatchdog(now, dockerPing),
+		watchdog:    newEventWatchdog(now, dockerPing, cfg.WatchdogIdle),
 		metrics: performanceMetrics{
 			startTime: startedAt,
 		},
@@ -1019,16 +1024,10 @@ func (m *Manager) logPerformanceMetrics(ctx context.Context, interval time.Durat
 	}
 }
 
-// listRunning captures a complete running-container list without changing State.
-//
-// This ensures that if the tool is started while containers are already running,
-// it will establish forwards for them.
-//
-// Steps:
-//  1. Execute `docker ps --no-trunc --format '{{.ID}}'` via SSH to get full running container IDs
-//  2. For each container, inspect its ports
-//  3. Update desired state
-//  4. Perform reconciliation
+// listRunning returns the sorted full IDs of the running containers, from
+// `docker ps --no-trunc` over the owned SSH connection. It does not change
+// State. The startup and periodic inventory passes call it before inspecting
+// each container. It fails on a malformed, oversized or incomplete list.
 func (m *Manager) listRunning(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

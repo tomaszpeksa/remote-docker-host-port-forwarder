@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tomaszpeksa/remote-docker-host-port-forwarder/internal/logging"
 	"github.com/tomaszpeksa/remote-docker-host-port-forwarder/internal/ssh"
@@ -19,6 +20,10 @@ type Config struct {
 	// EnableLabelPorts enables same-number SSH-side localhost hints from label
 	// suffixes. Values are ignored; the hinted service may be unrelated.
 	EnableLabelPorts bool
+
+	// WatchdogIdle shortens the event watchdog's idle window for tests; the
+	// stall window is twice as long. Zero means the 5-minute default.
+	WatchdogIdle time.Duration
 }
 
 // Validate checks that the configuration is valid

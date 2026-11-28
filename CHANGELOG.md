@@ -9,6 +9,11 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.2.3] - 2026-11-28
 
+### Added
+
+- `RDHPF_WATCHDOG_IDLE`, for tests only: shortens the event watchdog's idle
+  window, and the restart window to twice that. Invalid values fail at startup.
+
 ### Changed
 
 - Log routine work at DEBUG instead of INFO: the 10-second inventory audit,

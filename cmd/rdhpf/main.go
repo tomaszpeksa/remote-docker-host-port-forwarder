@@ -118,8 +118,8 @@ func init() {
 }
 func runMain(cmd *cobra.Command, args []string) error {
 	// Capture environment exactly once, before any owner, command or worker.
-	envLevel, envLabels := os.Getenv("RDHPF_LOG_LEVEL"), os.Getenv("RDHPF_ENABLE_LABEL_PORTS")
-	cfg, level, err := resolveRunConfig(flagHost, flagLogLevel, cmd.Flags().Changed("log-level"), flagTrace, envLevel, envLabels)
+	envLevel, envLabels, envWatchdogIdle := os.Getenv("RDHPF_LOG_LEVEL"), os.Getenv("RDHPF_ENABLE_LABEL_PORTS"), os.Getenv("RDHPF_WATCHDOG_IDLE")
+	cfg, level, err := resolveRunConfig(flagHost, flagLogLevel, cmd.Flags().Changed("log-level"), flagTrace, envLevel, envLabels, envWatchdogIdle)
 	if err != nil {
 		return err
 	}

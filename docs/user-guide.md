@@ -262,6 +262,9 @@ parent remains alive is separate and automatic.
 
 - `RDHPF_LOG_LEVEL=debug`
 - `RDHPF_ENABLE_LABEL_PORTS=1` (optional; see below)
+- `RDHPF_WATCHDOG_IDLE=30s` (for tests only): shortens the event watchdog's idle
+  window; the stream restarts after twice that. Unset or empty means 5 minutes.
+  Values that are not a positive Go duration fail.
 
 Log precedence is true trace > nonempty environment > supplied flag/default INFO.
 All supplied levels must be valid, including shadowed inputs. Existing names are

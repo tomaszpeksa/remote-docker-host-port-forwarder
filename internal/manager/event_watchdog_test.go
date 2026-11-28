@@ -27,7 +27,7 @@ func armWatchdog(t *testing.T, clock *fakeClock) (*eventWatchdog, context.Contex
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, &atomic.Bool{})
 	return w, ctx
 }
@@ -93,7 +93,7 @@ func TestEventWatchdogStallRestartsStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopping := &atomic.Bool{}
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, stopping)
 	first := watchTestStream(t, w)
 
@@ -127,7 +127,7 @@ func TestEventWatchdogEscalatesAfterFailedRestarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopping := &atomic.Bool{}
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, stopping)
 	for want := 1; want <= maxWatchdogStreamRestarts; want++ {
 		stream := watchTestStream(t, w)
@@ -177,7 +177,7 @@ func TestEventWatchdogSuccessResetsRestarts(t *testing.T) {
 
 func TestEventWatchdogArmsAtRunOnlyOnce(t *testing.T) {
 	clock := newFakeClock(time.Unix(1000, 0))
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	clock.Advance(2 * time.Minute)
 	w.OnEvent()
 	deadline, _, err := w.Tick()
@@ -210,7 +210,7 @@ func TestEventWatchdogFirstTerminalWins(t *testing.T) {
 			ctx, cancel := context.WithCancel(parent)
 			defer cancel()
 			stopping := &atomic.Bool{}
-			w := newEventWatchdog(clock.Now, nil)
+			w := newEventWatchdog(clock.Now, nil, 0)
 			w.arm(parent, cancel, stopping)
 			exhaustWatchdogRestarts(w)
 			ordinary := errors.New("ordinary terminal error")
@@ -271,7 +271,7 @@ func TestEventWatchdogProbeRemainingAllowance(t *testing.T) {
 				entered := make(chan context.Context, 2)
 				release := make(chan struct{})
 				var once sync.Once
-				w := newEventWatchdog(time.Now, watchdogPingFunc(func(ctx context.Context) error { entered <- ctx; <-release; return errors.New("probe failed") }))
+				w := newEventWatchdog(time.Now, watchdogPingFunc(func(ctx context.Context) error { entered <- ctx; <-release; return errors.New("probe failed") }), 0)
 				w.arm(parent, cancel, &atomic.Bool{})
 				m := &Manager{watchdog: w, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 				ticks := make(chan time.Time)

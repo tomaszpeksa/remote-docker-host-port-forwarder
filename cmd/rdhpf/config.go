@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/tomaszpeksa/remote-docker-host-port-forwarder/internal/config"
 	"github.com/tomaszpeksa/remote-docker-host-port-forwarder/internal/logging"
@@ -33,7 +34,7 @@ func cliErrorMessage(err error) string {
 	return "operation failed; check configuration and local ownership (rdhpf --help)"
 }
 
-func resolveRunConfig(host, flagLevel string, levelSupplied, trace bool, envLevel, envLabels string) (*config.Config, slog.Level, error) {
+func resolveRunConfig(host, flagLevel string, levelSupplied, trace bool, envLevel, envLabels, envWatchdogIdle string) (*config.Config, slog.Level, error) {
 	level := slog.LevelInfo
 	selected := "info"
 	if levelSupplied {
@@ -61,7 +62,15 @@ func resolveRunConfig(host, flagLevel string, levelSupplied, trace bool, envLeve
 	default:
 		return nil, 0, &cliGuidance{message: "RDHPF_ENABLE_LABEL_PORTS must be empty, 0 or 1"}
 	}
-	cfg := &config.Config{Host: host, LogLevel: selected, EnableLabelPorts: enabled}
+	var watchdogIdle time.Duration
+	if envWatchdogIdle != "" {
+		parsed, err := time.ParseDuration(envWatchdogIdle)
+		if err != nil || parsed <= 0 {
+			return nil, 0, &cliGuidance{message: "RDHPF_WATCHDOG_IDLE must be empty or a positive duration such as 30s", cause: err}
+		}
+		watchdogIdle = parsed
+	}
+	cfg := &config.Config{Host: host, LogLevel: selected, EnableLabelPorts: enabled, WatchdogIdle: watchdogIdle}
 	if err := cfg.Validate(); err != nil {
 		return nil, 0, &cliGuidance{message: "invalid configuration; --host must be an SSH URL (ssh://user@host)", cause: err}
 	}

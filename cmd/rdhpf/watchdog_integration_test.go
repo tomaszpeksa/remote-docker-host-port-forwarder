@@ -68,6 +68,8 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	t.Logf("WATCHDOG_CLI_BUILD %s", info.String())
 	var logs watchdogCLILog
 	cmd := exec.Command(binary, "run", "--host", f.Host, "--log-level", "debug")
+	// Production windows (5/10 min) would make four silences take 40 minutes.
+	cmd.Env = append(os.Environ(), "RDHPF_WATCHDOG_IDLE=30s")
 	cmd.Stdout = io.MultiWriter(os.Stderr, &logs)
 	cmd.Stderr = cmd.Stdout
 	cmd.WaitDelay = 2 * time.Second
@@ -121,7 +123,7 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	// silent and the fourth stall escalates.
 	select {
 	case <-done:
-	case <-time.After(45 * time.Minute):
+	case <-time.After(300 * time.Second):
 		t.Fatal("WATCHDOG_CLI_MUST_EXIT_ON_SILENCE; user cancellation is only failure cleanup")
 	}
 	var exit *exec.ExitError
@@ -138,9 +140,9 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	}
 	selected, last := extract("selected_at"), extract("last_successful_event")
 	require.True(t, last.Before(gateAt))
-	// Four production silence windows of 10 min, each observed by a 10 s check.
-	require.GreaterOrEqual(t, selected.Sub(last), 40*time.Minute)
-	require.Less(t, selected.Sub(last), 40*time.Minute+45*time.Second)
+	// Four 60 s test silence windows, each observed by a 10 s check.
+	require.GreaterOrEqual(t, selected.Sub(last), 240*time.Second)
+	require.Less(t, selected.Sub(last), 285*time.Second)
 	canceled := 0
 	var lastCancel time.Time
 	for _, a := range f.Snapshot() {

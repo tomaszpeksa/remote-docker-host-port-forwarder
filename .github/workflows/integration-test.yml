@@ -26,7 +26,8 @@ jobs:
       run:
         shell: mise exec -- bash --noprofile --norc -eo pipefail {0}
     # Share the accepted 60m ceiling across watchdog, stream and isolation proof.
-    # All leaf deadlines, production 10/30/60 and full Make stability are unchanged.
+    # Watchdog cases use 30/60 s test windows (RDHPF_WATCHDOG_IDLE=30s for the CLI).
+    # All leaf deadlines and full Make stability are unchanged.
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local

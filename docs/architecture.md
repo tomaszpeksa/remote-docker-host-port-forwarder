@@ -438,9 +438,12 @@ convergence. Bounded discovery does not bound existing State tombstones.
 The watchdog arms once at Run monitoring start, before connection maintenance.
 Construction and earlier CLI SSH startup are outside that clock. Each silence
 window starts at arming, at the last successful event, or at the watchdog's own
-stream restart. On each ordinary 10-second check, elapsed window time below 30
-seconds is healthy; from 30 to below 60 seconds one probe is eligible; at 60
-seconds or more the stream has stalled.
+stream restart. On each ordinary 10-second check, elapsed window time below 5
+minutes is healthy; from 5 to below 10 minutes one probe is eligible; at 10
+minutes or more the stream has stalled. The windows are long because the
+10-second inventory audit already repairs forwards a stalled stream misses; the
+watchdog only has to replace a dead stream, and an idle host starts few ping
+containers.
 
 A stall restarts the event stream: the watchdog cancels only the current
 subscription, under its lock and before logging `event stream watchdog
@@ -456,8 +459,8 @@ handler completion updates health; queue admission, failed inspections,
 inventory and probe success do not.
 
 Timing decisions never execute or wait for Ping. A single owned asynchronous
-probe has a fixed deadline at the launch-time window start plus 60
-seconds, further shortened by its parent. Later health does not extend an active
+probe has a fixed deadline at the launch-time window start plus 10
+minutes, further shortened by its parent. Later health does not extend an active
 attempt; completion permits another only on a later eligible tick. Ping retains
 64 KiB tails per output stream and a two-second inherited-descriptor WaitDelay.
 Its direct local command and copy workers join before Ping returns. The remote

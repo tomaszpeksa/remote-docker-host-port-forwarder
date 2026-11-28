@@ -234,7 +234,7 @@ func TestManagerSilentOpenStreamWatchdog(t *testing.T) {
 	logsMu.Lock()
 	require.Equal(t, []string{"1", "2", "3"}, restarts, "each restart is logged")
 	logsMu.Unlock()
-	r.clock.Advance(60 * time.Second)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, ctx.Done(), "WATCHDOG_MUST_CANCEL_OPEN_STREAM") {
 		return
@@ -279,7 +279,7 @@ func TestManagerWatchdogActiveInspect(t *testing.T) {
 	require.Eventually(t, func() bool { _, err := os.Stat(entered); return err == nil }, time.Second, time.Millisecond)
 	started := time.Now()
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(60 * time.Second)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, ctx.Done(), "WATCHDOG_MUST_CANCEL_INSPECT_BEFORE_OWN_TIMEOUT") {
 		return
@@ -434,7 +434,7 @@ func TestManagerWatchdogProbeJoinDoesNotGateAction(t *testing.T) {
 	r.m.watchdog.dockerPing = watchdogPingFunc(func(ctx context.Context) error { entered <- ctx; <-release; return ctx.Err() })
 	r.start()
 	stream := r.awaitStream(t)
-	r.clock.Advance(30 * time.Second)
+	r.clock.Advance(5 * time.Minute)
 	r.tick(t)
 	var probe context.Context
 	select {
@@ -443,7 +443,7 @@ func TestManagerWatchdogProbeJoinDoesNotGateAction(t *testing.T) {
 		t.Fatal("probe did not enter")
 	}
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(30 * time.Second)
+	r.clock.Advance(5 * time.Minute)
 	select {
 	case r.ticks <- time.Unix(0, 0):
 	case <-time.After(time.Second):
@@ -517,7 +517,7 @@ func TestManagerWatchdogSuccessfulProcessingOnly(t *testing.T) {
 		}
 	}
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(60 * time.Second)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, r.done, "WATCHDOG_MUST_CANCEL_OPEN_STREAM") {
 		return
@@ -559,7 +559,7 @@ func TestManagerWatchdogRetiresQueuedAndCanceledEnqueue(t *testing.T) {
 	require.Eventually(t, func() bool { return pendingWatchdogEvents(r.m) == 12 }, time.Second, time.Millisecond)
 	require.Equal(t, last, lastWatchdogHealth(r.m.watchdog), "FAILED_PROCESSING_MUST_NOT_RESET: admission and blocked inspection are not health")
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(time.Minute)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, ctx.Done(), "WATCHDOG_MUST_CANCEL_OPEN_STREAM") {
 		return
@@ -587,7 +587,7 @@ type watchdogLogHandler struct {
 
 func (h watchdogLogHandler) Handle(_ context.Context, r slog.Record) error { h.handle(r); return nil }
 func watchRunLogs(m *Manager, handle func(slog.Record)) {
-	m.logger = slog.New(watchdogLogHandler{Handler: slog.NewTextHandler(io.Discard, nil), handle: handle})
+	m.logger = slog.New(watchdogLogHandler{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), handle: handle})
 }
 
 func TestManagerWatchdogCancelsBeforeBlockedLog(t *testing.T) {
@@ -604,7 +604,7 @@ func TestManagerWatchdogCancelsBeforeBlockedLog(t *testing.T) {
 	r.start()
 	ctx := r.awaitStream(t)
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(time.Minute)
+	r.clock.Advance(10 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, entered, "terminal logger did not enter") {
 		return
@@ -642,7 +642,7 @@ func TestManagerProbeAndAuditDoNotProvideHealth(t *testing.T) {
 		return
 	}
 	t0 := lastWatchdogHealth(r.m.watchdog)
-	r.clock.Advance(30 * time.Second)
+	r.clock.Advance(5 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, pinged, "probe must run") {
 		return
@@ -653,7 +653,7 @@ func TestManagerProbeAndAuditDoNotProvideHealth(t *testing.T) {
 	}
 	require.Equal(t, t0, lastWatchdogHealth(r.m.watchdog), "successful inventory and Ping are not processing")
 	exhaustWatchdogRestarts(r.m.watchdog)
-	r.clock.Advance(30 * time.Second)
+	r.clock.Advance(5 * time.Minute)
 	r.tick(t)
 	if !awaitWatchdog(t, ctx.Done(), "WATCHDOG_MUST_CANCEL_OPEN_STREAM") {
 		return
@@ -779,7 +779,7 @@ func TestManagerWatchdogExitPaths(t *testing.T) {
 				return
 			}
 			exhaustWatchdogRestarts(r.m.watchdog)
-			r.clock.Advance(time.Minute)
+			r.clock.Advance(10 * time.Minute)
 			r.tick(t)
 			require.Eventually(t, func() bool { return r.m.stopping.Load() }, time.Second, time.Millisecond, "WATCHDOG_MUST_CANCEL_OPEN_STREAM")
 			if path == "ensure-gate" {
@@ -829,7 +829,7 @@ func TestManagerWatchdogRestartLimitJoinsProbe(t *testing.T) {
 	}
 	r.start()
 	require.Equal(t, 1, <-attempts)
-	r.clock.Advance(30 * time.Second)
+	r.clock.Advance(5 * time.Minute)
 	r.tick(t)
 	probe := <-probeEntered
 	for want := 2; want <= 10; want++ {

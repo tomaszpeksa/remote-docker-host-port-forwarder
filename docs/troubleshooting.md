@@ -546,7 +546,7 @@ If you encounter an issue not covered here:
 ### Event processing watchdog restart and shutdown
 
 `event stream watchdog restarting silent event stream` means no start/die/stop
-handler completed successfully for 60 seconds, so the Docker event stream was
+handler completed successfully for 10 minutes, so the Docker event stream was
 restarted. Forwards and the SSH connection stay up; a brief stall, for example on
 a loaded host, needs no action. The log carries the restart number out of three.
 
@@ -560,8 +560,8 @@ SSH and Docker errors as well as event delivery. Successful inventory audits or
 probe command exits do not reset processing health.
 
 The clock starts once at Run monitoring start. Ten-second checks allow a probe
-from 30 seconds and restart the stream at the first check observing at least 60
-seconds without successful handling since the last success or restart. The fourth
+from 5 minutes and restart the stream at the first check observing at least 10
+minutes without successful handling since the last success or restart. The fourth
 such stall in a row initiates fatal cancellation. Other retries do not grant
 another window. The probe uses the application's SSH target/control path and inherited
 trust, and may implicitly pull `alpine:latest`. Its remaining-window deadline is

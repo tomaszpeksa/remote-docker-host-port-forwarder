@@ -65,7 +65,9 @@ func newWatchdogOwned(t *testing.T) *watchdogOwned {
 	require.NoError(t, master.Open(ctx))
 	st, history := state.NewState(), state.NewHistory()
 	h := &watchdogOwned{t: t, f: f, ctx: ctx, cancel: cancel, stream: make(chan context.Context, 4), epoch: make(chan time.Time, 1), probeContexts: make(chan context.Context, 16)}
-	h.m = NewManager(&config.Config{Host: f.Host}, docker.NewEventReader(f.Host, master.ControlPath(), logger), reconcile.NewReconciler(st, history, logger), master, st, history, logger)
+	// These cases prove the mechanism against a real SSH and Engine. At the
+	// production 5/10-minute windows they would take hours; unit tests pin those.
+	h.m = NewManager(&config.Config{Host: f.Host, WatchdogIdle: 30 * time.Second}, docker.NewEventReader(f.Host, master.ControlPath(), logger), reconcile.NewReconciler(st, history, logger), master, st, history, logger)
 	h.owner, err = instancepath.Acquire(f.Host)
 	require.NoError(t, err)
 	raw := h.m.discovery.openStream

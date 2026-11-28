@@ -83,8 +83,8 @@ type eventWatchdog struct {
 	now           func() time.Time
 	dockerPing    dockerPingRunner
 	ticks         func() (<-chan time.Time, func())
-	idleThreshold time.Duration // 30s - when to start pinging
-	stallAfter    time.Duration // 60s - when to restart a silent stream
+	idleThreshold time.Duration // when to start pinging
+	stallAfter    time.Duration // when to restart a silent stream
 
 	mu              sync.RWMutex
 	lastEvent       time.Time
@@ -101,7 +101,15 @@ type eventWatchdog struct {
 	stopping        *atomic.Bool
 }
 
-func newEventWatchdog(now func() time.Time, ping dockerPingRunner) *eventWatchdog {
+// newEventWatchdog uses the production windows unless idle is nonzero; the
+// stall window is always twice the idle window.
+func newEventWatchdog(now func() time.Time, ping dockerPingRunner, idle time.Duration) *eventWatchdog {
+	if idle == 0 {
+		// The 10s inventory audit already catches containers a stalled stream
+		// misses. The watchdog only has to restart a dead stream, so it waits
+		// long enough to start few ping containers on an idle host.
+		idle = 5 * time.Minute
+	}
 	return &eventWatchdog{
 		now:        now,
 		dockerPing: ping,
@@ -109,8 +117,8 @@ func newEventWatchdog(now func() time.Time, ping dockerPingRunner) *eventWatchdo
 			ticker := time.NewTicker(10 * time.Second)
 			return ticker.C, ticker.Stop
 		},
-		idleThreshold: 30 * time.Second,
-		stallAfter:    60 * time.Second,
+		idleThreshold: idle,
+		stallAfter:    2 * idle,
 	}
 }
 
@@ -359,7 +367,7 @@ func NewManager(
 		sshMaster:   sshMaster,
 		state:       state,
 		logger:      logger,
-		watchdog:    newEventWatchdog(now, dockerPing),
+		watchdog:    newEventWatchdog(now, dockerPing, cfg.WatchdogIdle),
 		metrics: performanceMetrics{
 			startTime: startedAt,
 		},
@@ -469,12 +477,12 @@ func (m *Manager) Run(ctx context.Context, owner *instancepath.Owner) (runErr er
 	// Start performance metrics logger (log every 5 minutes)
 	go func() { defer close(metricsDone); m.logPerformanceMetrics(ctx, 5*time.Minute) }()
 
-	// Start event stream watchdog (checks every 10s, pings after 30s idle,
-	// restarts the stream after 60s, shuts down when restarts do not help)
+	// Start event stream watchdog (pings after idleThreshold, restarts the
+	// stream after stallAfter, shuts down when restarts do not help)
 	m.logger.Info("event stream watchdog started",
 		"tick_interval", "10s",
-		"idle_threshold", "30s",
-		"restart_after", "60s",
+		"idle_threshold", m.watchdog.idleThreshold.String(),
+		"restart_after", m.watchdog.stallAfter.String(),
 		"max_restarts", maxWatchdogStreamRestarts)
 
 	// Event stream restart logic with exponential backoff
@@ -807,7 +815,7 @@ func (m *Manager) runEventLoop(ctx context.Context, terminal <-chan docker.Strea
 		}():
 			// Timer fired - reconcile now
 			if eventCount > 0 {
-				m.logger.Info("debounce timer fired, reconciling",
+				m.logger.Debug("debounce timer fired, reconciling",
 					"batched_events", eventCount)
 
 				m.wakeReconciliation()
@@ -835,7 +843,7 @@ func (m *Manager) handleStartEvent(ctx context.Context, event docker.Event, gene
 			"duration_ms", duration.Milliseconds())
 	}()
 
-	m.logger.Info("handling container start")
+	m.logger.Debug("handling container start")
 
 	// Get control path for docker inspect
 	controlPath := m.sshMaster.ControlPath()
@@ -850,7 +858,7 @@ func (m *Manager) handleStartEvent(ctx context.Context, event docker.Event, gene
 		return fmt.Errorf("failed to inspect container ports: %w", err)
 	}
 
-	m.logger.Info("container ports discovered",
+	m.logger.Debug("container ports discovered",
 		"ports", ports)
 
 	// Update desired state
@@ -870,7 +878,7 @@ func (m *Manager) handleStartEvent(ctx context.Context, event docker.Event, gene
 //  1. Clear desired state for the container (set to empty ports)
 //  2. Trigger debounced reconciliation
 func (m *Manager) handleStopEvent(ctx context.Context, event docker.Event, generation uint64) error {
-	m.logger.Info("handling container stop")
+	m.logger.Debug("handling container stop")
 
 	// Clear desired state (empty ports = no forwards wanted)
 	if err := m.setEventDesired(ctx, generation, event.ContainerID, []int{}); err != nil {
@@ -967,14 +975,14 @@ func (m *Manager) applyActions(ctx context.Context, connection *ssh.Forwarding, 
 		return nil
 	}
 
-	m.logger.Info("reconciliation starting",
+	m.logger.Debug("reconciliation starting",
 		"actions", len(actions))
 
 	if err := m.reconciler.Apply(ctx, connection, actions); err != nil {
 		return fmt.Errorf("apply failed: %w", err)
 	}
 
-	m.logger.Info("reconciliation complete")
+	m.logger.Debug("reconciliation complete")
 	return nil
 }
 
@@ -1016,20 +1024,14 @@ func (m *Manager) logPerformanceMetrics(ctx context.Context, interval time.Durat
 	}
 }
 
-// listRunning captures a complete running-container list without changing State.
-//
-// This ensures that if the tool is started while containers are already running,
-// it will establish forwards for them.
-//
-// Steps:
-//  1. Execute `docker ps --no-trunc --format '{{.ID}}'` via SSH to get full running container IDs
-//  2. For each container, inspect its ports
-//  3. Update desired state
-//  4. Perform reconciliation
+// listRunning returns the sorted full IDs of the running containers, from
+// `docker ps --no-trunc` over the owned SSH connection. It does not change
+// State. The startup and periodic inventory passes call it before inspecting
+// each container. It fails on a malformed, oversized or incomplete list.
 func (m *Manager) listRunning(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	m.logger.Info("performing startup reconciliation")
+	m.logger.Debug("listing running containers")
 
 	// Get control path for SSH commands
 	controlPath := m.sshMaster.ControlPath()
@@ -1088,7 +1090,7 @@ func (m *Manager) listRunning(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	m.logger.Info("found running containers",
+	m.logger.Debug("found running containers",
 		"count", len(containerIDs))
 
 	sort.Strings(containerIDs)

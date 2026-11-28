@@ -607,8 +607,10 @@ records. Native unselected hosted tests self-skip and do not supply this proof.
 The former 35-second log-only
 `TestEventWatchdog_PingRunsAndDoesNotKillManagerWhenHealthy` and
 `TestEventWatchdog_ExecutesPingLocally` scenarios are replaced by the warm and
-CLI cases above. Production 10/30/60 timings are unchanged; watchdog, finite-stream,
-isolation and inherited phases share the accepted 60-minute job ceiling. All 89
+CLI cases above. They use 30/60-second test windows (`RDHPF_WATCHDOG_IDLE=30s`
+for the CLI); unit tests pin the production 10-second checks and 5/10-minute
+windows. Watchdog, finite-stream, isolation and inherited phases share the
+accepted 60-minute job ceiling. All 89
 trust names, 14 trust controls, four discovery cases/seven controls, S08 identity
 control, both two-loss HTTP/monitor scenarios and both full three-minute Make
 stability cases plus cleanup remain required. A workflow's green summary alone

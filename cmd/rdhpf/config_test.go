@@ -6,12 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRunConfigurationRejectsBeforeAcquisition(t *testing.T) {
 	for _, tc := range []struct {
-		name, level, env, labels string
-		trace                    bool
+		name, level, env, labels, idle string
+		trace                          bool
 	}{
 		{name: "flag", level: "private-payload"},
 		{name: "empty flag", level: ""},
@@ -19,6 +20,7 @@ func TestRunConfigurationRejectsBeforeAcquisition(t *testing.T) {
 		{name: "shadowed flag", level: "private-payload", env: "debug"},
 		{name: "shadowed env", level: "info", env: "private-payload", trace: true},
 		{name: "labels", level: "info", labels: "private-payload"},
+		{name: "watchdog idle", level: "info", idle: "private-payload"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, err := os.MkdirTemp("/tmp", "s17-config-")
@@ -28,6 +30,7 @@ func TestRunConfigurationRejectsBeforeAcquisition(t *testing.T) {
 			t.Setenv("PATH", home)
 			t.Setenv("RDHPF_LOG_LEVEL", tc.env)
 			t.Setenv("RDHPF_ENABLE_LABEL_PORTS", tc.labels)
+			t.Setenv("RDHPF_WATCHDOG_IDLE", tc.idle)
 			marker := filepath.Join(home, "started")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "ssh"), []byte(fmt.Sprintf("#!/bin/sh\nprintf started > %q\nexit 7\n", marker)), 0700))
 			oldHost, oldLevel, oldTrace := flagHost, flagLogLevel, flagTrace
@@ -50,10 +53,11 @@ func TestRunConfigurationRejectsBeforeAcquisition(t *testing.T) {
 
 func TestResolveRunConfig(t *testing.T) {
 	for _, tc := range []struct {
-		name, flag, env, labels string
-		supplied, trace         bool
-		want                    int
-		bad                     string
+		name, flag, env, labels, idle string
+		supplied, trace               bool
+		want                          int
+		wantIdle                      time.Duration
+		bad                           string
 	}{
 		{name: "default", want: 0},
 		{name: "flag", flag: "DEBUG", supplied: true, want: -4},
@@ -69,9 +73,14 @@ func TestResolveRunConfig(t *testing.T) {
 		{name: "labels off", labels: "0", want: 0},
 		{name: "labels whitespace", labels: " 1", bad: "RDHPF_ENABLE_LABEL_PORTS"},
 		{name: "labels invalid", labels: "true", bad: "RDHPF_ENABLE_LABEL_PORTS"},
+		{name: "watchdog idle", idle: "30s", wantIdle: 30 * time.Second},
+		{name: "watchdog idle invalid", idle: "private-payload", bad: "RDHPF_WATCHDOG_IDLE"},
+		{name: "watchdog idle zero", idle: "0s", bad: "RDHPF_WATCHDOG_IDLE"},
+		{name: "watchdog idle negative", idle: "-30s", bad: "RDHPF_WATCHDOG_IDLE"},
+		{name: "watchdog idle whitespace", idle: " 30s", bad: "RDHPF_WATCHDOG_IDLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, level, err := resolveRunConfig("ssh://fixture.invalid", tc.flag, tc.supplied, tc.trace, tc.env, tc.labels)
+			cfg, level, err := resolveRunConfig("ssh://fixture.invalid", tc.flag, tc.supplied, tc.trace, tc.env, tc.labels, tc.idle)
 			if tc.bad != "" {
 				require.ErrorContains(t, err, tc.bad)
 				require.NotContains(t, err.Error(), "private-payload")
@@ -81,6 +90,7 @@ func TestResolveRunConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, int(level))
 			require.Equal(t, tc.labels == "1", cfg.EnableLabelPorts)
+			require.Equal(t, tc.wantIdle, cfg.WatchdogIdle)
 		})
 	}
 }

@@ -68,6 +68,8 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	t.Logf("WATCHDOG_CLI_BUILD %s", info.String())
 	var logs watchdogCLILog
 	cmd := exec.Command(binary, "run", "--host", f.Host, "--log-level", "debug")
+	// Production windows (5/10 min) would make four silences take 40 minutes.
+	cmd.Env = append(os.Environ(), "RDHPF_WATCHDOG_IDLE=30s")
 	cmd.Stdout = io.MultiWriter(os.Stderr, &logs)
 	cmd.Stderr = cmd.Stdout
 	cmd.WaitDelay = 2 * time.Second
@@ -138,7 +140,7 @@ func TestWatchdogOwnedCLISilentStream(t *testing.T) {
 	}
 	selected, last := extract("selected_at"), extract("last_successful_event")
 	require.True(t, last.Before(gateAt))
-	// Four silence windows of 60 s, each observed by a 10 s check.
+	// Four 60 s test silence windows, each observed by a 10 s check.
 	require.GreaterOrEqual(t, selected.Sub(last), 240*time.Second)
 	require.Less(t, selected.Sub(last), 285*time.Second)
 	canceled := 0

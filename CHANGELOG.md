@@ -7,6 +7,26 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-28
+
+### Added
+
+- `RDHPF_WATCHDOG_IDLE`, for tests only: shortens the event watchdog's idle
+  window, and the restart window to twice that. Invalid values fail at startup.
+
+### Changed
+
+- Log routine work at DEBUG instead of INFO: the 10-second inventory audit,
+  each container start and stop event, port discovery and reconciliation runs.
+  INFO keeps state changes, such as forwards added or removed and SSH master
+  changes, and the five-minute performance summary.
+- Ping a quiet Docker event stream after 5 minutes instead of 30 seconds, and
+  restart it after 10 minutes of silence instead of 60 seconds. The 10-second
+  inventory audit still catches container changes a stalled stream misses. An
+  idle host now starts a ping container about every 5 minutes instead of about
+  every minute. Shutdown after three failed restarts now follows about 40
+  minutes of silence instead of 4.
+
 ## [0.2.2] - 2026-11-17
 
 ### Fixed

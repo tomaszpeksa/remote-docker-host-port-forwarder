@@ -27,7 +27,7 @@ func armWatchdog(t *testing.T, clock *fakeClock) (*eventWatchdog, context.Contex
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, &atomic.Bool{})
 	return w, ctx
 }
@@ -56,11 +56,11 @@ func TestEventWatchdogBoundaries(t *testing.T) {
 		elapsed        time.Duration
 		probe, restart bool
 	}{
-		{"under30", 30*time.Second - time.Nanosecond, false, false},
-		{"at30", 30 * time.Second, true, false},
-		{"under60", 60*time.Second - time.Nanosecond, true, false},
-		{"at60", 60 * time.Second, false, true},
-		{"after60", 61 * time.Second, false, true},
+		{"under5m", 5*time.Minute - time.Nanosecond, false, false},
+		{"at5m", 5 * time.Minute, true, false},
+		{"under10m", 10*time.Minute - time.Nanosecond, true, false},
+		{"at10m", 10 * time.Minute, false, true},
+		{"after10m", 10*time.Minute + time.Second, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t0 := time.Unix(1000, 0)
@@ -72,7 +72,7 @@ func TestEventWatchdogBoundaries(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, ctx.Err(), "a stall never shuts down while restarts remain")
 			if tc.probe {
-				require.Equal(t, time.Unix(1060, 0), deadline)
+				require.Equal(t, time.Unix(1600, 0), deadline)
 			} else {
 				require.True(t, deadline.IsZero())
 			}
@@ -93,11 +93,11 @@ func TestEventWatchdogStallRestartsStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopping := &atomic.Bool{}
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, stopping)
 	first := watchTestStream(t, w)
 
-	clock.Advance(60 * time.Second)
+	clock.Advance(10 * time.Minute)
 	deadline, restart, err := w.Tick()
 	require.NoError(t, err)
 	require.True(t, deadline.IsZero())
@@ -113,11 +113,11 @@ func TestEventWatchdogStallRestartsStream(t *testing.T) {
 	_, restart, err = w.Tick()
 	require.NoError(t, err)
 	require.Zero(t, restart, "the restart opens a fresh silence window")
-	clock.Advance(30 * time.Second)
+	clock.Advance(5 * time.Minute)
 	deadline, restart, err = w.Tick()
 	require.NoError(t, err)
 	require.Zero(t, restart)
-	require.Equal(t, time.Unix(1120, 0), deadline, "probe allowance counts from the restart")
+	require.Equal(t, time.Unix(2200, 0), deadline, "probe allowance counts from the restart")
 	require.NoError(t, second.Err())
 	require.Equal(t, t0, lastWatchdogHealth(w), "a restart is not processing health")
 }
@@ -127,11 +127,11 @@ func TestEventWatchdogEscalatesAfterFailedRestarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopping := &atomic.Bool{}
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	w.arm(context.Background(), cancel, stopping)
 	for want := 1; want <= maxWatchdogStreamRestarts; want++ {
 		stream := watchTestStream(t, w)
-		clock.Advance(60 * time.Second)
+		clock.Advance(10 * time.Minute)
 		_, restart, err := w.Tick()
 		require.NoError(t, err)
 		require.Equal(t, want, restart)
@@ -139,10 +139,10 @@ func TestEventWatchdogEscalatesAfterFailedRestarts(t *testing.T) {
 		require.NoError(t, ctx.Err())
 	}
 	last := watchTestStream(t, w)
-	clock.Advance(60 * time.Second)
+	clock.Advance(10 * time.Minute)
 	_, restart, err := w.Tick()
 	require.Zero(t, restart)
-	require.EqualError(t, err, "event stream unhealthy: no successfully handled Docker events for 4m0s after 3 event stream restarts")
+	require.EqualError(t, err, "event stream unhealthy: no successfully handled Docker events for 40m0s after 3 event stream restarts")
 	require.ErrorIs(t, ctx.Err(), context.Canceled, "repeated failed restarts escalate to shutdown")
 	require.True(t, stopping.Load())
 	cause, fatal := w.terminalResult()
@@ -156,28 +156,28 @@ func TestEventWatchdogSuccessResetsRestarts(t *testing.T) {
 	w, ctx := armWatchdog(t, clock)
 	for range maxWatchdogStreamRestarts {
 		watchTestStream(t, w)
-		clock.Advance(60 * time.Second)
+		clock.Advance(10 * time.Minute)
 		_, _, err := w.Tick()
 		require.NoError(t, err)
 	}
 	w.OnEvent()
 	for want := 1; want <= maxWatchdogStreamRestarts; want++ {
 		watchTestStream(t, w)
-		clock.Advance(60 * time.Second)
+		clock.Advance(10 * time.Minute)
 		_, restart, err := w.Tick()
 		require.NoError(t, err)
 		require.Equal(t, want, restart, "a successful event resets the restart count")
 	}
 	require.NoError(t, ctx.Err())
-	clock.Advance(60 * time.Second)
+	clock.Advance(10 * time.Minute)
 	_, _, err := w.Tick()
-	require.ErrorContains(t, err, "for 4m0s after 3 event stream restarts", "silence counts from the last successful event")
+	require.ErrorContains(t, err, "for 40m0s after 3 event stream restarts", "silence counts from the last successful event")
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
 func TestEventWatchdogArmsAtRunOnlyOnce(t *testing.T) {
 	clock := newFakeClock(time.Unix(1000, 0))
-	w := newEventWatchdog(clock.Now, nil)
+	w := newEventWatchdog(clock.Now, nil, 0)
 	clock.Advance(2 * time.Minute)
 	w.OnEvent()
 	deadline, _, err := w.Tick()
@@ -189,12 +189,12 @@ func TestEventWatchdogArmsAtRunOnlyOnce(t *testing.T) {
 	deadline, _, err = w.Tick()
 	require.NoError(t, err)
 	require.True(t, deadline.IsZero(), "construction age is not processing silence")
-	clock.Advance(40 * time.Second)
+	clock.Advance(6 * time.Minute)
 	w.arm(context.Background(), cancel, &atomic.Bool{})
 	deadline, _, err = w.Tick()
 	require.NoError(t, err)
-	require.Equal(t, time.Unix(1180, 0), deadline, "RETRY_MUST_NOT_REARM")
-	clock.Advance(20 * time.Second)
+	require.Equal(t, time.Unix(1720, 0), deadline, "RETRY_MUST_NOT_REARM")
+	clock.Advance(4 * time.Minute)
 	_, restart, err := w.Tick()
 	require.NoError(t, err)
 	require.Equal(t, 1, restart)
@@ -210,11 +210,11 @@ func TestEventWatchdogFirstTerminalWins(t *testing.T) {
 			ctx, cancel := context.WithCancel(parent)
 			defer cancel()
 			stopping := &atomic.Bool{}
-			w := newEventWatchdog(clock.Now, nil)
+			w := newEventWatchdog(clock.Now, nil, 0)
 			w.arm(parent, cancel, stopping)
 			exhaustWatchdogRestarts(w)
 			ordinary := errors.New("ordinary terminal error")
-			clock.Advance(time.Minute)
+			clock.Advance(10 * time.Minute)
 			switch order {
 			case "health-before-check":
 				w.OnEvent()
@@ -263,7 +263,7 @@ func TestEventWatchdogProbeRemainingAllowance(t *testing.T) {
 				parent := context.Background()
 				parentCancel := func() {}
 				if parentBound {
-					parent, parentCancel = context.WithDeadline(parent, t0.Add(45*time.Second))
+					parent, parentCancel = context.WithDeadline(parent, t0.Add(7*time.Minute+30*time.Second))
 				}
 				defer parentCancel()
 				ctx, cancel := context.WithCancel(parent)
@@ -271,21 +271,21 @@ func TestEventWatchdogProbeRemainingAllowance(t *testing.T) {
 				entered := make(chan context.Context, 2)
 				release := make(chan struct{})
 				var once sync.Once
-				w := newEventWatchdog(time.Now, watchdogPingFunc(func(ctx context.Context) error { entered <- ctx; <-release; return errors.New("probe failed") }))
+				w := newEventWatchdog(time.Now, watchdogPingFunc(func(ctx context.Context) error { entered <- ctx; <-release; return errors.New("probe failed") }), 0)
 				w.arm(parent, cancel, &atomic.Bool{})
 				m := &Manager{watchdog: w, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 				ticks := make(chan time.Time)
 				done := make(chan struct{})
 				go func() { defer close(done); m.startEventWatchdogLoop(ctx, ticks) }()
 				defer func() { cancel(); once.Do(func() { close(release) }); <-done }()
-				time.Sleep(30 * time.Second)
+				time.Sleep(5 * time.Minute)
 				ticks <- t0
 				probe := <-entered
 				deadline, ok := probe.Deadline()
 				require.True(t, ok)
-				want := t0.Add(60 * time.Second)
+				want := t0.Add(10 * time.Minute)
 				if parentBound {
-					want = t0.Add(45 * time.Second)
+					want = t0.Add(7*time.Minute + 30*time.Second)
 				}
 				require.Equal(t, want, deadline, "PROBE_USES_REMAINING_ALLOWANCE")
 				time.Sleep(10 * time.Second)
@@ -326,11 +326,11 @@ func TestEventWatchdogProbeRemainingAllowance(t *testing.T) {
 				ticks <- t0
 				next := <-entered
 				nextDeadline, _ := next.Deadline()
-				require.Equal(t, t0.Add(100*time.Second), nextDeadline)
+				require.Equal(t, t0.Add(15*time.Minute+10*time.Second), nextDeadline)
 				synctest.Wait()
 				require.NoError(t, ctx.Err(), "probe error is not fatal or health")
 				stream := watchTestStream(t, w)
-				time.Sleep(30 * time.Second)
+				time.Sleep(5 * time.Minute)
 				ticks <- t0
 				synctest.Wait()
 				require.ErrorIs(t, stream.Err(), context.Canceled, "a stall restarts the stream")
@@ -358,7 +358,7 @@ func TestEventWatchdogLoopDiagnosticOrigin(t *testing.T) {
 			})
 			ticks, done := make(chan time.Time), make(chan struct{})
 			ordinary := errors.New("ordinary Run terminal")
-			clock.Advance(time.Minute)
+			clock.Advance(10 * time.Minute)
 			w.mu.Lock()
 			go func() { defer close(done); m.startEventWatchdogLoop(ctx, ticks) }()
 			ticks <- time.Unix(0, 0) // loop has selected tick, but Tick still waits for the latch
@@ -405,7 +405,7 @@ func TestEventWatchdogLoopLogsRestart(t *testing.T) {
 	ticks, done := make(chan time.Time), make(chan struct{})
 	loopCtx, stop := context.WithCancel(ctx)
 	go func() { defer close(done); m.startEventWatchdogLoop(loopCtx, ticks) }()
-	clock.Advance(time.Minute)
+	clock.Advance(10 * time.Minute)
 	ticks <- time.Unix(0, 0)
 	require.Equal(t, logged{"event stream watchdog restarting silent event stream", "no successfully handled Docker events", "1"}, <-records)
 	require.ErrorIs(t, stream.Err(), context.Canceled)

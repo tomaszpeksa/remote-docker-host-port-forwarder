@@ -18,6 +18,7 @@ import (
 // a successful check starts the count again.
 func TestMasterSlowCheckClientKeepsResponsiveOwner(t *testing.T) {
 	m, dir := masterFixture(t)
+	m.checkTimeout = time.Second
 	gate, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "client-gate"), Net: "unix"})
 	require.NoError(t, err)
 	defer gate.Close()
@@ -72,8 +73,9 @@ func TestMasterSlowCheckClientKeepsResponsiveOwner(t *testing.T) {
 	require.NoError(t, os.Remove(marker))
 	require.NoError(t, m.EnsureAlive(context.Background()), "a successful check resets the timeout count")
 	requireOriginalOwner()
-	slowCheck(false)
-	slowCheck(false)
+	for range masterCheckFailureLimit - 1 {
+		slowCheck(false)
+	}
 	requireOriginalOwner()
 
 	slowCheck(true)

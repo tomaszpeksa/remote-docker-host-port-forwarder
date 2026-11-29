@@ -48,6 +48,12 @@ func TestMasterProcess(t *testing.T) {
 		if marker := os.Getenv("S07_CHECK_MARKER"); marker != "" {
 			require.NoError(t, os.WriteFile(marker, []byte(strings.Join(args, "\x00")), 0600))
 		}
+		// Fail one check client per marker, leaving the retained master responsive.
+		if marker := os.Getenv("CHECK_CLIENT_FAIL"); operation == "check" && marker != "" {
+			if err := os.Remove(marker); err == nil {
+				os.Exit(1)
+			}
+		}
 		// Delay only the check subprocess, leaving the retained master responsive.
 		if marker := os.Getenv("CHECK_CLIENT_BLOCK"); operation == "check" && marker != "" {
 			if _, err := os.Stat(marker); err == nil {

@@ -77,6 +77,10 @@ func (r *remoteDockerPingRunner) Ping(ctx context.Context) error {
 // in between, ends Run.
 const maxWatchdogStreamRestarts = 3
 
+// streamHealthyAfter is the maximum restart backoff. A stream that ran this
+// long before failing ends a run of consecutive failures.
+const streamHealthyAfter = 30 * time.Second
+
 // eventWatchdog monitors Docker event stream health via periodic pings.
 // A silent stream is restarted; forwards are not touched.
 type eventWatchdog struct {
@@ -469,7 +473,7 @@ func (m *Manager) Run(ctx context.Context, owner *instancepath.Owner) (runErr er
 		<-watchdogDone
 	}()
 
-	// Start SSH health monitor (check every 15 seconds for faster failure detection)
+	// Start SSH health monitor (each check 15 seconds after the previous one ends)
 	m.sshMaster.StartHealthMonitor(ctx, 15*time.Second)
 	m.logger.Info("SSH health monitoring started",
 		"check_interval", "15s")
@@ -557,7 +561,7 @@ func (m *Manager) Run(ctx context.Context, owner *instancepath.Owner) (runErr er
 		}
 
 		// Start event stream with healthy ControlMaster
-		streamStartTime := time.Now()
+		streamStartTime := m.watchdog.now()
 		m.logger.Info("DIAGNOSTIC: Starting Docker events stream",
 			"attempt_number", consecutiveFailures+1,
 			"max_attempts", maxConsecutiveFailures,
@@ -588,7 +592,14 @@ func (m *Manager) Run(ctx context.Context, owner *instancepath.Owner) (runErr er
 		if err := m.finishStream(generation); err != nil {
 			return err
 		}
-		streamDuration := time.Since(streamStartTime)
+		streamDuration := m.watchdog.now().Sub(streamStartTime)
+		// A watchdog restart ends a stream that was silent, which is not
+		// evidence of health. Master failures above never reset the count.
+		if streamDuration >= streamHealthyAfter && !watchdogRestart && consecutiveFailures > 0 {
+			m.logger.Info("event stream recovered",
+				"previous_failures", consecutiveFailures)
+			consecutiveFailures = 0
+		}
 		if !streamClosed && ctx.Err() == nil && consecutiveFailures+1 >= maxConsecutiveFailures {
 			return fmt.Errorf("event stream failed after %d consecutive failures", maxConsecutiveFailures)
 		}

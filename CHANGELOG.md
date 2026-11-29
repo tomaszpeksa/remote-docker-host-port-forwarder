@@ -7,6 +7,8 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-29
+
 ### Changed
 
 - Add context to log lines that lacked it, within the rule that logs omit raw

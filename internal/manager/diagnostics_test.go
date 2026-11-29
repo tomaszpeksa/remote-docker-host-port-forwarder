@@ -103,3 +103,43 @@ func TestPublicationSafeDiagnostics(t *testing.T) {
 	require.Contains(t, logs.String(), "failed to write state")
 	require.NotContains(t, logs.String(), "private-wrapper")
 }
+
+// Risk: a failed start event is unactionable without the event type and, when
+// the decoder proved it, the container.
+func TestFailedStartEventLogsTypeAndProvenContainer(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "s17-manager-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexit 7\n"), 0700))
+	h := &diagnosticHandler{}
+	logger := slog.New(h)
+	master, err := ssh.NewMaster("ssh://private-user@192.0.2.77", logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, master.Close()) })
+	m := NewManager(&config.Config{Host: "ssh://private-user@192.0.2.77"}, nil, nil, master, state.NewState(), state.NewHistory(), logger)
+	for _, event := range []docker.Event{
+		{Type: "start", ContainerID: identityContainerID, ShortID: identityContainerID[:12]},
+		{Type: "start", ContainerID: "private-unproven-id"},
+	} {
+		require.NoError(t, m.deliverEvent(context.Background(), 0, event))
+	}
+	terminal := make(chan docker.StreamResult, 1)
+	terminal <- docker.StreamResult{}
+	require.True(t, m.runEventLoop(context.Background(), terminal, 0))
+	var failures []map[string]string
+	for _, r := range h.records {
+		if r.Message != "failed to handle start event" {
+			continue
+		}
+		attrs := map[string]string{}
+		r.Attrs(func(a slog.Attr) bool { attrs[a.Key] = a.Value.String(); return true })
+		failures = append(failures, attrs)
+	}
+	require.Len(t, failures, 2)
+	require.Equal(t, map[string]string{"type": "start", "containerID": identityContainerID[:12]}, failures[0])
+	require.Equal(t, map[string]string{"type": "start"}, failures[1])
+	require.NotContains(t, h.text(), identityContainerID)
+	require.NotContains(t, h.text(), "private-unproven-id")
+}

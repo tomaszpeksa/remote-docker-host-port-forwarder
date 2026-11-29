@@ -18,7 +18,10 @@ import (
 type Event struct {
 	Type        string
 	ContainerID string
-	Timestamp   time.Time
+	// ShortID is the 12-character prefix of ContainerID, set only when the fixed
+	// event decoder proved the full canonical shape. Empty means omit from logs.
+	ShortID   string
+	Timestamp time.Time
 }
 
 // StreamResult is published once, after the command and all its readers join.
@@ -144,14 +147,18 @@ func (r *EventReader) stream(ctx context.Context, deliver func(context.Context, 
 			continue
 		}
 		event := Event{Type: kind, ContainerID: raw.Actor.ID, Timestamp: time.Unix(raw.Time, 0)}
+		// This ID comes from the Actor.ID field of the fixed target Docker
+		// command, not a generic Manager/Event input. Shape alone is insufficient.
+		canonical := canonicalDockerID(raw.Actor.ID)
+		if canonical {
+			event.ShortID = raw.Actor.ID[:12]
+		}
 		if err := deliver(streamCtx, event); err != nil {
 			deliveryErr = err
 			break
 		}
-		// This ID comes from the Actor.ID field of the fixed target Docker
-		// command, not a generic Manager/Event input. Shape alone is insufficient.
-		if canonicalDockerID(raw.Actor.ID) {
-			r.logger.Debug("docker event received", "type", kind, "containerID", raw.Actor.ID[:12])
+		if canonical {
+			r.logger.Debug("docker event received", "type", kind, "containerID", event.ShortID)
 		} else {
 			r.logger.Debug("docker event received", "type", kind)
 		}
@@ -184,6 +191,8 @@ func (r *EventReader) stream(ctx context.Context, deliver func(context.Context, 
 	return
 }
 
+const cleanupAllowance = 2 * time.Second
+
 func watchStreamCleanup(ctx context.Context, finished <-chan struct{}, logger *slog.Logger) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -193,14 +202,14 @@ func watchStreamCleanup(ctx context.Context, finished <-chan struct{}, logger *s
 			return
 		case <-ctx.Done():
 		}
-		timer := time.NewTimer(2 * time.Second)
+		timer := time.NewTimer(cleanupAllowance)
 		defer timer.Stop()
 		select {
 		case <-finished:
 			return
 		case <-timer.C:
 		}
-		logger.Warn("docker events cleanup allowance exceeded; still joining owned workers")
+		logger.Warn("docker events cleanup allowance exceeded; still joining owned workers", "allowance", cleanupAllowance.String())
 		<-finished
 	}()
 	return done

@@ -52,7 +52,7 @@ func AddForward(ctx context.Context, connection *Forwarding, localPort, remotePo
 	logger.Info("adding SSH port forward", "localPort", localPort, "remotePort", remotePort)
 	effect, err := connection.Open(ctx, localPort, remotePort)
 	if effect == ForwardRejected && isAddressInUse(err) {
-		logger.Warn("port already in use locally", "port", localPort, "remotePort", remotePort, "suggestion", fmt.Sprintf("Check what's using the port with: lsof -i :%d", localPort), "note", "Other forwards will continue normally")
+		logger.Warn("port already in use locally", "localPort", localPort, "remotePort", remotePort, "suggestion", fmt.Sprintf("Check what's using the port with: lsof -i :%d", localPort), "note", "Other forwards will continue normally")
 		return effect, &PortConflictError{Port: localPort, Output: err.Error()}
 	}
 	if effect == ForwardAcknowledged {
@@ -72,7 +72,7 @@ func addForwardWithRetry(ctx context.Context, connection *Forwarding, localPort,
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
 			delay := calculateBackoff(attempt - 1)
-			logger.Debug("retrying port forward after backoff", "port", localPort, "attempt", attempt+1, "maxAttempts", 5, "delay", delay.String())
+			logger.Debug("retrying port forward after backoff", "localPort", localPort, "remotePort", remotePort, "attempt", attempt+1, "maxAttempts", 5, "delay", delay.String())
 			select {
 			case <-after(delay):
 			case <-ctx.Done():
@@ -84,7 +84,7 @@ func addForwardWithRetry(ctx context.Context, connection *Forwarding, localPort,
 			return effect, err
 		}
 	}
-	logger.Warn("port forward failed after max retries", "port", localPort, "maxAttempts", 5)
+	logger.Warn("port forward failed after max retries", "localPort", localPort, "remotePort", remotePort, "maxAttempts", 5)
 	return effect, err
 }
 

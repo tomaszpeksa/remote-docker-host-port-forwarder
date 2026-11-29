@@ -7,6 +7,21 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Add context to log lines that lacked it, within the rule that logs omit raw
+  errors, hosts, paths and unproven container IDs:
+  - Failed start and stop event lines carry the event `type` and, when the event
+    decoder proved it, the `containerID` (12-character prefix).
+  - Health check timeout line carries the check timeout and the timeout limit.
+  - `SSH health check failed` carries `interval`.
+  - `event stream error` carries `rejected` and `diagnostics_truncated`.
+  - `Failed to ensure SSH ControlMaster is alive` carries `max_failures`.
+  - Incomplete inventory lines carry `listed` and `listed_complete`.
+  - The cleanup-allowance warning carries `allowance`.
+  - The max-retries, port-in-use and retry port forward lines carry `localPort`
+    and `remotePort` instead of `port`.
+
 ## [0.2.3] - 2026-11-28
 
 ### Added

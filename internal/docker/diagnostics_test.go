@@ -28,6 +28,8 @@ func TestEventReaderSafeDiagnostics(t *testing.T) {
 			require.ErrorAs(t, result.Err, &exit)
 			require.Equal(t, 7, exit.ExitCode())
 			require.Equal(t, uint64(2), result.Rejected)
+			require.Equal(t, eventContainerID[:12], events[0].ShortID)
+			require.Empty(t, events[1].ShortID, "noncanonical ID has no proven prefix")
 			records := logs.records(t)
 			text := fmt.Sprint(records)
 			for _, s := range []string{marker, "private-payl", "s3cr3t", "private-user", "192.0.2.77", "/private-control", eventContainerID} {

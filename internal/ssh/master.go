@@ -474,7 +474,7 @@ func (m *Master) ensureAlive(ctx context.Context, life *masterLifetime) error {
 		if errors.Is(err, errCheckTimeout) {
 			m.connection.checkTimeouts++
 			if m.connection.checkTimeouts < masterCheckTimeoutLimit {
-				m.logger.Warn("SSH health check timed out, keeping ControlMaster", "consecutive_timeouts", m.connection.checkTimeouts)
+				m.logger.Warn("SSH health check timed out, keeping ControlMaster", "consecutive_timeouts", m.connection.checkTimeouts, "max_timeouts", masterCheckTimeoutLimit, "check_timeout", masterCheckTimeout.String())
 				return nil
 			}
 			reason = "check timed out repeatedly"
@@ -590,7 +590,7 @@ func (m *Master) StartHealthMonitor(ctx context.Context, interval time.Duration)
 				return
 			case <-ticker.C:
 				if err := m.EnsureAlive(healthCtx); err != nil {
-					m.logger.Warn("SSH health check failed")
+					m.logger.Warn("SSH health check failed", "interval", interval.String())
 				} else {
 					m.logger.Debug("SSH health check passed")
 				}

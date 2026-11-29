@@ -204,7 +204,7 @@ func (m *Manager) runDiscovery(ctx context.Context) {
 			}
 			committed, changed, err := m.commitInventory(candidate)
 			if err != nil || candidate.problem != nil {
-				m.logger.Warn("inventory observation incomplete")
+				m.logger.Warn("inventory observation incomplete", "listed", len(candidate.listed), "listed_complete", candidate.listedComplete)
 			}
 			d.mu.Lock()
 			d.cursor = candidate.cursor

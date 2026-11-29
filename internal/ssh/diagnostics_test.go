@@ -77,7 +77,7 @@ func TestForwardSafeDiagnostics(t *testing.T) {
 	}))
 	require.NotContains(t, logs.String(), "private-")
 	require.NotContains(t, logs.String(), "192.0.2.77")
-	require.Contains(t, logs.String(), "port=15432")
+	require.Contains(t, logs.String(), "localPort=15432")
 	require.Contains(t, logs.String(), "maxAttempts=5")
 	require.Contains(t, logs.String(), "lsof -i :15432")
 }

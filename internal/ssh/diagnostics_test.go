@@ -82,6 +82,43 @@ func TestForwardSafeDiagnostics(t *testing.T) {
 	require.Contains(t, logs.String(), "lsof -i :15432")
 }
 
+// Risk: the next false replacement cannot be explained from the log, or a
+// health-check line leaks the host, a path or a raw error.
+func TestMasterHealthCheckSafeDiagnostics(t *testing.T) {
+	m, dir := masterFixture(t)
+	clock := useTestClock(m)
+	m.checkTimeout = time.Second
+	g := newCheckGate(t, dir)
+	failMarker := filepath.Join(dir, "fail-client")
+	t.Setenv("CHECK_CLIENT_FAIL", failMarker)
+	var logs bytes.Buffer
+	m.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.Level(-8)}))
+	require.NoError(t, m.Open(context.Background()))
+
+	g.arm()
+	require.NoError(t, heldCheck(t, m, g, func() {}))
+	require.NoError(t, heldCheck(t, m, g, func() { clock.Advance(m.checkTimeout + masterStallSlack + time.Second) }))
+	g.disarm()
+	for range masterCheckFailureLimit - 1 {
+		require.NoError(t, os.WriteFile(failMarker, nil, 0600))
+		require.NoError(t, m.EnsureAlive(context.Background()))
+	}
+	require.NoError(t, os.Remove(m.ControlPath()))
+	require.NoError(t, m.EnsureAlive(context.Background()))
+
+	out := logs.String()
+	require.Contains(t, out, `msg="SSH health check timed out, keeping ControlMaster" consecutive_timeouts=1 max_timeouts=4 check_timeout=1s elapsed=0s`)
+	require.Contains(t, out, `msg="SSH health check stalled, keeping ControlMaster" consecutive_failures=1 max_failures=4 check_timeout=1s elapsed=3s`)
+	require.Contains(t, out, `msg="SSH health check failed, keeping ControlMaster" consecutive_failures=2 max_failures=4 elapsed=0s exit_code=1`)
+	require.Contains(t, out, `msg="SSH health check failed, keeping ControlMaster" consecutive_failures=3 max_failures=4 elapsed=0s exit_code=1`)
+	require.Contains(t, out, `msg="replacing SSH ControlMaster" reason="check failed repeatedly"`)
+	require.Contains(t, out, `msg="replacing SSH ControlMaster" reason="SSH endpoint lost"`)
+	require.NotContains(t, out, dir)
+	require.NotContains(t, out, "owned-fixture.invalid")
+	require.NotContains(t, out, "exit status")
+	require.NotContains(t, out, "err=")
+}
+
 func TestMasterForegroundCancellationStderrPrivate(t *testing.T) {
 	m, dir := masterFixture(t)
 	gate, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "stderr-gate"), Net: "unix"})

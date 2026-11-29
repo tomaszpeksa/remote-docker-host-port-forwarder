@@ -26,17 +26,42 @@ const (
 )
 
 const (
-	masterStartupTimeout = 10 * time.Second
-	masterCheckTimeout   = 2 * time.Second
-	masterRetireTimeout  = time.Second
-	// A loaded host can delay one check past its deadline while the master
-	// still works. A dead server link ends the child through ServerAlive, so
-	// only repeated timeouts of a live child mean its mux has stopped answering.
-	masterCheckTimeoutLimit = 3
+	// The socket appears only after authentication, so a startup check fails
+	// only on a local stall or a dead child. Soft failures retry until this.
+	masterStartupTimeout    = 30 * time.Second
+	masterStartupRetryDelay = time.Second
+	masterCheckTimeout      = 5 * time.Second
+	masterRetireTimeout     = time.Second
+	// A check that returns later than its deadline plus this slack means this
+	// process was not running, so the sample says nothing about the master.
+	masterStallSlack = time.Second
+	// A loaded host can starve the check client while the master still works.
+	// A dead server link ends the child through ServerAlive, so only sustained
+	// soft failures of a live child mean its mux has stopped answering.
+	masterCheckFailureLimit = 4
 )
 
 // errCheckTimeout marks a check that ran out of its own time, not a failed one.
 var errCheckTimeout = errors.New("SSH check timed out")
+
+// Hard failures are facts read in-process that a stall cannot fake. Their
+// fixed text is the logged replacement reason.
+var (
+	errChildExited = errors.New("owned SSH child exited")
+	errSocketLost  = errors.New("SSH endpoint lost")
+	errNotOwned    = errors.New("SSH endpoint does not belong to the owned child")
+)
+
+// hardFailure returns the fixed reason of a hard check failure, or "" for a
+// soft one.
+func hardFailure(err error) string {
+	for _, hard := range []error{errChildExited, errSocketLost, errNotOwned} {
+		if errors.Is(err, hard) {
+			return hard.Error()
+		}
+	}
+	return ""
+}
 
 // ErrRetirementUncertain means the owner must retain cleanup and admission
 // responsibility: completion of the retained child has not been established.
@@ -61,8 +86,8 @@ type masterConnection struct {
 	waitErr error // published by closing done; exactly one goroutine calls Wait
 	socket  os.FileInfo
 	retired bool
-	// checkTimeouts counts consecutive health-check timeouts of this child.
-	checkTimeouts int
+	// checkFailures counts consecutive soft health-check failures of this child.
+	checkFailures int
 }
 
 type healthMonitor struct {
@@ -90,6 +115,8 @@ type Master struct {
 	lastFailureTime     time.Time
 	healthMonitorMu     sync.Mutex
 	monitor             *healthMonitor
+	now                 func() time.Time // replaced by tests only
+	checkTimeout        time.Duration    // replaced by tests only
 }
 
 // NewMaster allocates a private namespace without starting SSH. Callers must
@@ -105,7 +132,8 @@ func NewMaster(host string, logger *slog.Logger) (*Master, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to allocate SSH namespace: %w", err)
 	}
-	m := &Master{host: host, controlPath: namespace.path, namespace: namespace, logger: logger, changes: make(chan struct{}, 1)}
+	m := &Master{host: host, controlPath: namespace.path, namespace: namespace, logger: logger, changes: make(chan struct{}, 1),
+		now: time.Now, checkTimeout: masterCheckTimeout}
 	m.lifetime.Store(newMasterLifetime())
 	return m, nil
 }
@@ -235,15 +263,26 @@ func (m *Master) openConnection(ctx context.Context, life *masterLifetime) error
 		default:
 		}
 		if _, err := os.Lstat(m.controlPath); err == nil {
-			if err := m.checkConnection(startup); err != nil {
+			err := m.checkConnection(startup)
+			if err == nil {
+				if err := startup.Err(); err != nil {
+					return errors.Join(err, m.retireConnection())
+				}
+				m.ready = true
+				m.logger.Info("SSH ControlMaster established", "pid", cmd.Process.Pid)
+				return nil
+			}
+			if hardFailure(err) != "" || startup.Err() != nil {
 				return errors.Join(fmt.Errorf("SSH startup association: %w", err), m.retireConnection())
 			}
-			if err := startup.Err(); err != nil {
-				return errors.Join(err, m.retireConnection())
+			retry := time.NewTimer(masterStartupRetryDelay)
+			select {
+			case <-startup.Done():
+			case <-c.done:
+			case <-retry.C:
 			}
-			m.ready = true
-			m.logger.Info("SSH ControlMaster established", "pid", cmd.Process.Pid)
-			return nil
+			retry.Stop()
+			continue
 		} else if !os.IsNotExist(err) {
 			return errors.Join(err, m.retireConnection())
 		}
@@ -271,23 +310,23 @@ func (m *Master) associate(ctx context.Context) error {
 // associatedConnection transfers the same peer-verified FD to its caller.
 func (m *Master) associatedConnection(ctx context.Context) (verified *net.UnixConn, err error) {
 	if err := m.namespace.verify(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errSocketLost, err)
 	}
 	c := m.connection
 	if c == nil {
-		return nil, fmt.Errorf("no owned SSH child")
+		return nil, fmt.Errorf("no owned SSH child: %w", errChildExited)
 	}
 	select {
 	case <-c.done:
-		return nil, fmt.Errorf("owned SSH child exited")
+		return nil, errChildExited
 	default:
 	}
 	before, err := os.Lstat(m.controlPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errSocketLost, err)
 	}
 	if before.Mode()&os.ModeSocket == 0 {
-		return nil, fmt.Errorf("SSH endpoint is not a socket")
+		return nil, fmt.Errorf("%w: not a socket", errSocketLost)
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", m.controlPath)
 	if err != nil {
@@ -305,20 +344,20 @@ func (m *Master) associatedConnection(ctx context.Context) (verified *net.UnixCo
 	}
 	after, err := os.Lstat(m.controlPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errSocketLost, err)
 	}
 	if pid != c.cmd.Process.Pid || !os.SameFile(before, after) || (c.socket != nil && !os.SameFile(c.socket, after)) {
-		return nil, fmt.Errorf("SSH endpoint does not belong to the owned child")
+		return nil, errNotOwned
 	}
 	// Process.Signal uses the retained handle's done state as well as the
 	// kernel process. This also rejects the interval between Wait reaping the
 	// child and publishing done; a reused numeric PID is not ownership.
 	if err := c.cmd.Process.Signal(syscall.Signal(0)); err != nil {
-		return nil, fmt.Errorf("owned SSH child no longer live: %w", err)
+		return nil, fmt.Errorf("%w: %w", errChildExited, err)
 	}
 	select {
 	case <-c.done:
-		return nil, fmt.Errorf("owned SSH child exited during association")
+		return nil, fmt.Errorf("%w during association", errChildExited)
 	default:
 	}
 	c.socket = after
@@ -326,7 +365,7 @@ func (m *Master) associatedConnection(ctx context.Context) (verified *net.UnixCo
 }
 
 func (m *Master) checkConnection(ctx context.Context) (err error) {
-	check, cancel := context.WithTimeout(ctx, masterCheckTimeout)
+	check, cancel := context.WithTimeout(ctx, m.checkTimeout)
 	defer cancel()
 	defer func() {
 		if err != nil && ctx.Err() == nil && errors.Is(check.Err(), context.DeadlineExceeded) {
@@ -363,7 +402,7 @@ func (m *Master) checkConnection(ctx context.Context) (err error) {
 	return m.associate(check)
 }
 
-// Check verifies both ownership and mux responsiveness, with a local 2s bound.
+// Check verifies both ownership and mux responsiveness, with the local check bound.
 // Unlike the health monitor, it reports a single timeout as a failure.
 func (m *Master) Check() error {
 	m.mu.Lock()
@@ -465,19 +504,21 @@ func (m *Master) ensureAlive(ctx context.Context, life *masterLifetime) error {
 	}
 	reason := "not ready"
 	if m.ready {
+		started := m.now()
 		err := m.checkConnection(ctx)
+		elapsed := m.now().Sub(started)
 		if err == nil {
-			m.connection.checkTimeouts = 0
+			m.connection.checkFailures = 0
 			return nil
 		}
-		reason = "check failed"
-		if errors.Is(err, errCheckTimeout) {
-			m.connection.checkTimeouts++
-			if m.connection.checkTimeouts < masterCheckTimeoutLimit {
-				m.logger.Warn("SSH health check timed out, keeping ControlMaster", "consecutive_timeouts", m.connection.checkTimeouts, "max_timeouts", masterCheckTimeoutLimit, "check_timeout", masterCheckTimeout.String())
+		if err := m.operationAllowed(ctx, life); err != nil {
+			return err
+		}
+		reason = hardFailure(err)
+		if reason == "" {
+			if reason = m.softFailure(err, elapsed); reason == "" {
 				return nil
 			}
-			reason = "check timed out repeatedly"
 		}
 	}
 	// Incidental cancellation is not evidence that a successful connection
@@ -504,6 +545,35 @@ func (m *Master) ensureAlive(ctx context.Context, life *masterLifetime) error {
 	m.circuitState = circuitClosed
 	m.logger.Info("SSH ControlMaster recreated successfully")
 	return nil
+}
+
+// softFailure counts one soft check failure. It returns the replacement
+// reason, or "" to keep the master. A stalled sample neither counts nor resets.
+func (m *Master) softFailure(err error, elapsed time.Duration) string {
+	c := m.connection
+	if elapsed > m.checkTimeout+masterStallSlack {
+		m.logger.Warn("SSH health check stalled, keeping ControlMaster", "consecutive_failures", c.checkFailures, "max_failures", masterCheckFailureLimit, "check_timeout", m.checkTimeout.String(), "elapsed", elapsed.String())
+		return ""
+	}
+	c.checkFailures++
+	timedOut := errors.Is(err, errCheckTimeout)
+	if c.checkFailures < masterCheckFailureLimit {
+		if timedOut {
+			m.logger.Warn("SSH health check timed out, keeping ControlMaster", "consecutive_timeouts", c.checkFailures, "max_timeouts", masterCheckFailureLimit, "check_timeout", m.checkTimeout.String(), "elapsed", elapsed.String())
+			return ""
+		}
+		attrs := []any{"consecutive_failures", c.checkFailures, "max_failures", masterCheckFailureLimit, "elapsed", elapsed.String()}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			attrs = append(attrs, "exit_code", exit.ExitCode())
+		}
+		m.logger.Warn("SSH health check failed, keeping ControlMaster", attrs...)
+		return ""
+	}
+	if timedOut {
+		return "check timed out repeatedly"
+	}
+	return "check failed repeatedly"
 }
 
 // Close fences automatic work before joining or waiting for the gate. No join
@@ -582,18 +652,21 @@ func (m *Master) StartHealthMonitor(ctx context.Context, interval time.Duration)
 			}
 		}()
 		defer cancel()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		// Each wait starts after the previous check ends, so a slow check
+		// cannot queue the next one right behind it.
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
 		for {
 			select {
 			case <-healthCtx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				if err := m.EnsureAlive(healthCtx); err != nil {
 					m.logger.Warn("SSH health check failed", "interval", interval.String())
 				} else {
 					m.logger.Debug("SSH health check passed")
 				}
+				timer.Reset(interval)
 			}
 		}
 	}()

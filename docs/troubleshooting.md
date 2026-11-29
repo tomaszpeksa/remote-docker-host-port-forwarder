@@ -248,17 +248,35 @@ ERROR: failed to recreate SSH ControlMaster
 ### Auto-Recovery
 
 rdhpf includes automatic recovery:
-- Health checks every 15 seconds
+- Health checks 15 seconds after the previous check ends
 - Automatic reconnection on failure
 - Circuit breaker prevents retry storms (opens after 5 failed connection recreations)
 
-An internal health check has a two-second deadline. A loaded host can delay one
-check past it while the SSH master still works, so a timeout alone keeps the
-master and logs `SSH health check timed out, keeping ControlMaster`. Three
-consecutive timeouts of the same master replace it, as does any other check
-failure. Replacement closes forwarded connections; a successful replacement
-restores forwarding through reconciliation. Each replacement logs
-`replacing SSH ControlMaster` with its reason.
+An internal health check has a five-second deadline. A master whose process
+exited or whose socket is gone or foreign is replaced at once. A loaded host can
+delay a check while the SSH master still works, so other failures keep the
+master and log one of:
+
+- `SSH health check timed out, keeping ControlMaster`, with
+  `consecutive_timeouts`, `max_timeouts`, `check_timeout` and `elapsed`.
+- `SSH health check failed, keeping ControlMaster`, with
+  `consecutive_failures`, `max_failures`, `elapsed` and, if the check client
+  exited, `exit_code`.
+- `SSH health check stalled, keeping ControlMaster`: the check returned more
+  than one second after its deadline, so rdhpf itself was paused. It does not
+  count.
+
+Four such failures in a row replace the master. A new master gets 30 seconds to
+start and retries its first check through a short stall. Replacement closes
+forwarded connections; a successful replacement restores forwarding through
+reconciliation. Each replacement logs `replacing SSH ControlMaster` with a fixed
+`reason`: `not ready`, `owned SSH child exited`, `SSH endpoint lost`,
+`SSH endpoint does not belong to the owned child`, `check timed out repeatedly`
+or `check failed repeatedly`.
+
+An event stream that ran for 30 seconds or more before it failed starts its
+failure count again, so replacements spread over hours do not add up to an exit.
+Ten failures in a row with no such stream still end rdhpf.
 
 ### Manual Troubleshooting
 

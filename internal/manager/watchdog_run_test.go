@@ -807,6 +807,7 @@ func TestManagerWatchdogExitPaths(t *testing.T) {
 
 // Retain the production retry schedule: this is deliberately a ~151s test,
 // not a retry-policy seam or a claim that the fake processing clock is real.
+// Risk: 10 short stream failures in a row no longer end Run.
 func TestManagerWatchdogRestartLimitJoinsProbe(t *testing.T) {
 	if testing.Short() {
 		t.Skip("production retry exhaustion takes ~151s; mandatory full no-short native and Quality profiles cover it")
@@ -818,6 +819,16 @@ func TestManagerWatchdogRestartLimitJoinsProbe(t *testing.T) {
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	r.m.watchdog.dockerPing = watchdogPingFunc(func(ctx context.Context) error { probeEntered <- ctx; <-release; return ctx.Err() })
+	// Hold Run in its first backoff, so the clock advances between streams and
+	// no stream reads as long enough to reset the failure count.
+	backingOff, resume := make(chan struct{}), make(chan struct{})
+	var backoffOnce, resumeOnce sync.Once
+	t.Cleanup(func() { resumeOnce.Do(func() { close(resume) }) })
+	watchRunLogs(r.m, func(record slog.Record) {
+		if record.Message == "event stream error, restarting after backoff" {
+			backoffOnce.Do(func() { close(backingOff); <-resume })
+		}
+	})
 	count := 0
 	r.m.discovery.openStream = func(context.Context, func(context.Context, docker.Event) error) <-chan docker.StreamResult {
 		count++
@@ -829,9 +840,11 @@ func TestManagerWatchdogRestartLimitJoinsProbe(t *testing.T) {
 	}
 	r.start()
 	require.Equal(t, 1, <-attempts)
+	<-backingOff
 	r.clock.Advance(5 * time.Minute)
 	r.tick(t)
 	probe := <-probeEntered
+	resumeOnce.Do(func() { close(resume) })
 	for want := 2; want <= 10; want++ {
 		select {
 		case got := <-attempts:

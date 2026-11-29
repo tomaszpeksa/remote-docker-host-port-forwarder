@@ -22,6 +22,26 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - The max-retries, port-in-use and retry port forward lines carry `localPort`
     and `remotePort` instead of `port`.
 
+### Fixed
+
+- Keep a working SSH master through host stalls instead of replacing it, and
+  stop those replacements from adding up to an exit:
+  - Replace the master at once only when its process exited or its socket is
+    gone or foreign. Other check failures, timeouts included, replace it after
+    4 in a row instead of 3 timeouts or 1 other failure.
+  - Ignore a check that returned more than 1 second after its deadline: rdhpf
+    itself was paused, so it says nothing about the master. It logs
+    `SSH health check stalled, keeping ControlMaster`.
+  - Give a check 5 seconds instead of 2, and start the next one 15 seconds
+    after the previous one ends, so a slow check cannot queue checks back to back.
+  - Give a new master 30 seconds to start instead of 10, and retry its first
+    check every second through a stall instead of killing it.
+  - Restart the event stream failure count after a stream that ran for 30
+    seconds or more. Ten failures in a row without such a stream still exit.
+  - Log a fixed `reason` for each replacement, `elapsed` on the timeout line, and
+    `SSH health check failed, keeping ControlMaster` with `consecutive_failures`,
+    `max_failures` and `exit_code`.
+
 ## [0.2.3] - 2026-11-28
 
 ### Added

@@ -216,11 +216,17 @@ States:
 
 Triggers:
 - Health checks verify the retained child's socket ownership and run SSH `-O check`,
-  with a local two-second deadline.
-- A failed internal check retires the child and attempts recreation. A check
-  that only exceeds its deadline retires the child after three consecutive
-  timeouts; a successful check resets the count. Caller/monitor cancellation does
-  not itself retire a ready connection.
+  with a local five-second deadline.
+- A hard failure retires the child at once and attempts recreation: the child
+  exited, or the socket is gone or not the child's. These are read in-process,
+  so a stalled host cannot fake them.
+- A soft failure is any other check failure, such as a timeout or a failed
+  `-O check` client. It retires the child after four consecutive soft failures;
+  a successful check resets the count. A check that returns more than one second
+  after its deadline means rdhpf itself was not running: it neither counts nor
+  resets. Caller/monitor cancellation does not itself retire a ready connection.
+- Startup waits up to 30 seconds. After the socket appears, a soft check failure
+  retries every second; a hard failure or child exit fails at once.
 - Failed recreation increments the breaker counter; successful recreation resets
   it. Connection changes notify reconciliation, not successful routine checks.
 
@@ -263,7 +269,8 @@ Related code: internal/ssh/forward.go (AddForwardWithRetry)
 
 ### Health check and recovery
 
-1. The health monitor calls `EnsureAlive` every 15 seconds. Retirement and
+1. The health monitor calls `EnsureAlive` 15 seconds after the previous check
+   ends, so a slow check never queues the next one behind it. Retirement and
    replacement use the same lifecycle gate as whole forwarding transactions;
    replacement does not call `Close` or stop the monitor.
 2. A failed check leads to retained-child retirement before a successor can start.

@@ -200,3 +200,59 @@ func awaitStreamLaunch(t *testing.T, launches <-chan time.Time) time.Time {
 	}
 	return time.Time{}
 }
+
+// Risk: a master replaced during host stalls breaks streams that ran for hours,
+// and those failures add up to an exit.
+func TestManagerLongStreamResetsFailureCount(t *testing.T) {
+	r := newWatchdogRun(t)
+	var mu sync.Mutex
+	var delays []time.Duration
+	watchRunLogs(r.m, func(record slog.Record) {
+		if record.Message == "event stream error, restarting after backoff" {
+			record.Attrs(func(a slog.Attr) bool {
+				if a.Key == "backoff_delay" {
+					mu.Lock()
+					delays = append(delays, a.Value.Duration())
+					mu.Unlock()
+				}
+				return true
+			})
+		}
+	})
+	const failures = 12
+	launches := make(chan time.Time, failures+1)
+	calls := 0
+	r.m.discovery.openStream = func(ctx context.Context, _ func(context.Context, docker.Event) error) <-chan docker.StreamResult {
+		calls++
+		launches <- time.Now()
+		terminal := make(chan docker.StreamResult, 1)
+		if calls <= failures {
+			r.clock.Advance(streamHealthyAfter + time.Second)
+			terminal <- docker.StreamResult{Err: errors.New("owned stream error")}
+			close(terminal)
+		} else {
+			go func() {
+				<-ctx.Done()
+				terminal <- docker.StreamResult{Canceled: true}
+				close(terminal)
+			}()
+		}
+		return terminal
+	}
+	r.start()
+	for range failures + 1 {
+		awaitStreamLaunch(t, launches)
+	}
+	select {
+	case <-r.done:
+		t.Fatalf("Run ended after long streams: %v", r.err)
+	default:
+	}
+	mu.Lock()
+	got := append([]time.Duration(nil), delays...)
+	mu.Unlock()
+	require.Len(t, got, failures)
+	for _, delay := range got {
+		require.Equal(t, time.Second, delay, "a long stream restarts the backoff")
+	}
+}

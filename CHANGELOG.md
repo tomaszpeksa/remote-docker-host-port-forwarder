@@ -7,6 +7,19 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Add context to log lines that lacked it, within the rule that logs omit raw
+  errors, hosts, paths and unproven container IDs:
+  - Failed start and stop event lines carry the event `type` and, when the event
+    decoder proved it, the `containerID` (12-character prefix).
+  - Health check timeout lines carry the check timeout and the timeout limit.
+  - `event stream error` carries the rejected-event count.
+  - `Failed to ensure SSH ControlMaster is alive` carries `max_failures`.
+  - Incomplete inventory lines carry the listed container count.
+  - The max-retries port forward line carries `localPort` and `remotePort`
+    instead of `port`.
+
 ## [0.2.3] - 2026-11-28
 
 ### Added

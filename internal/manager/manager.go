@@ -509,7 +509,8 @@ func (m *Manager) Run(ctx context.Context, owner *instancepath.Owner) (runErr er
 				return fmt.Errorf("SSH ControlMaster failed after %d consecutive failures", maxConsecutiveFailures)
 			}
 			m.logger.Error("Failed to ensure SSH ControlMaster is alive",
-				"consecutive_failures", consecutiveFailures)
+				"consecutive_failures", consecutiveFailures,
+				"max_failures", maxConsecutiveFailures)
 
 			// Calculate backoff delay
 			backoffFactor := consecutiveFailures - 1
@@ -764,7 +765,7 @@ func (m *Manager) runEventLoop(ctx context.Context, terminal <-chan docker.Strea
 			result = &completed
 			terminal = nil
 			if completed.Err != nil && !completed.Canceled {
-				m.logger.Error("event stream error")
+				m.logger.Error("event stream error", "rejected", completed.Rejected, "diagnostics_truncated", completed.DiagnosticsTruncated)
 			}
 
 		case accepted, ok := <-events:
@@ -782,7 +783,7 @@ func (m *Manager) runEventLoop(ctx context.Context, terminal <-chan docker.Strea
 			switch event.Type {
 			case "start":
 				if err := m.handleStartEvent(ctx, event, generation); err != nil {
-					m.logger.Error("failed to handle start event")
+					m.logger.Error("failed to handle start event", eventLogAttrs(event)...)
 				} else {
 					eventCount++
 					resetDebounceTimer()
@@ -792,7 +793,7 @@ func (m *Manager) runEventLoop(ctx context.Context, terminal <-chan docker.Strea
 
 			case "die", "stop":
 				if err := m.handleStopEvent(ctx, event, generation); err != nil {
-					m.logger.Error("failed to handle stop event")
+					m.logger.Error("failed to handle stop event", eventLogAttrs(event)...)
 				} else {
 					eventCount++
 					resetDebounceTimer()
@@ -825,6 +826,17 @@ func (m *Manager) runEventLoop(ctx context.Context, terminal <-chan docker.Strea
 			}
 		}
 	}
+}
+
+// eventLogAttrs returns the safe event fields. The container is included only
+// when the event decoder proved its ID; generic Manager input carries no
+// provenance and stays out of logs.
+func eventLogAttrs(event docker.Event) []any {
+	attrs := []any{"type", event.Type}
+	if event.ShortID != "" {
+		attrs = append(attrs, "containerID", event.ShortID)
+	}
+	return attrs
 }
 
 // handleStartEvent processes a container start event.

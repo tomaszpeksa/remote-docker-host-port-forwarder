@@ -170,7 +170,7 @@ func TestEventReaderStreamParsing(t *testing.T) {
 			if tc.want == "" {
 				require.Empty(t, got)
 			} else {
-				require.Equal(t, []Event{{Type: tc.want, ContainerID: eventContainerID, Timestamp: time.Unix(1699564800, 0)}}, got)
+				require.Equal(t, []Event{{Type: tc.want, ContainerID: eventContainerID, ShortID: eventContainerID[:12], Timestamp: time.Unix(1699564800, 0)}}, got)
 			}
 		})
 	}
@@ -213,7 +213,7 @@ func TestEventReaderStreamMalformedThenValid(t *testing.T) {
 			var logs streamLogBuffer
 			got, errs := collectStream(t, "ssh://docker@fixture.invalid", "/control socket", slog.New(slog.NewJSONHandler(&logs, nil)))
 			require.Empty(t, errs)
-			require.Equal(t, []Event{{Type: "start", ContainerID: eventContainerID, Timestamp: time.Unix(42, 0)}}, got)
+			require.Equal(t, []Event{{Type: "start", ContainerID: eventContainerID, ShortID: eventContainerID[:12], Timestamp: time.Unix(42, 0)}}, got)
 			var warnings []map[string]any
 			for _, record := range logs.records(t) {
 				if record["msg"] == "failed to parse docker event JSON" {

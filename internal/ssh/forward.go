@@ -72,7 +72,7 @@ func addForwardWithRetry(ctx context.Context, connection *Forwarding, localPort,
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
 			delay := calculateBackoff(attempt - 1)
-			logger.Debug("retrying port forward after backoff", "port", localPort, "attempt", attempt+1, "maxAttempts", 5, "delay", delay.String())
+			logger.Debug("retrying port forward after backoff", "localPort", localPort, "remotePort", remotePort, "attempt", attempt+1, "maxAttempts", 5, "delay", delay.String())
 			select {
 			case <-after(delay):
 			case <-ctx.Done():
@@ -84,7 +84,7 @@ func addForwardWithRetry(ctx context.Context, connection *Forwarding, localPort,
 			return effect, err
 		}
 	}
-	logger.Warn("port forward failed after max retries", "port", localPort, "maxAttempts", 5)
+	logger.Warn("port forward failed after max retries", "localPort", localPort, "remotePort", remotePort, "maxAttempts", 5)
 	return effect, err
 }
 

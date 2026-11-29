@@ -52,7 +52,7 @@ func AddForward(ctx context.Context, connection *Forwarding, localPort, remotePo
 	logger.Info("adding SSH port forward", "localPort", localPort, "remotePort", remotePort)
 	effect, err := connection.Open(ctx, localPort, remotePort)
 	if effect == ForwardRejected && isAddressInUse(err) {
-		logger.Warn("port already in use locally", "port", localPort, "remotePort", remotePort, "suggestion", fmt.Sprintf("Check what's using the port with: lsof -i :%d", localPort), "note", "Other forwards will continue normally")
+		logger.Warn("port already in use locally", "localPort", localPort, "remotePort", remotePort, "suggestion", fmt.Sprintf("Check what's using the port with: lsof -i :%d", localPort), "note", "Other forwards will continue normally")
 		return effect, &PortConflictError{Port: localPort, Output: err.Error()}
 	}
 	if effect == ForwardAcknowledged {

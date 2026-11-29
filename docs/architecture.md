@@ -114,6 +114,8 @@ to both InspectPorts consumers; endpoint/fallback selection is unchanged.
 Diagnostics keep fixed outcomes, numeric exit/port/PID/count/timing and proven
 Docker-ID prefixes only at fixed target command-result decoding, additionally
 checking canonical full-ID shape. Generic event/state inputs carry no provenance.
+The manager may log `Event.ShortID`, which only the event decoder sets, when the
+canonical ID is proven.
 Raw errors/argv/host/user/IP/path/payload/child output are private; Cobra's automatic
 error echo is disabled in favor of controlled CLI guidance. New conflict/transfer
 reasons are fixed summaries; historical reasons and functional status identities
